@@ -70,7 +70,7 @@ test('viewer clears visible and accessible secrets on Helper renewal, role chang
     authorize(auth('art-viewer-private-token'));
     await respond(1, true, 'VOLCANO');
     assert.equal(elements.get('word-art').hidden, false);
-    assert.equal(elements.get('word-art').attributes.get('src'), './assets/card-volcano.png');
+    assert.equal(elements.get('word-art').attributes.get('src'), './assets/card-volcano.webp');
     assert.equal(elements.get('card-back').hidden, true);
     assert.equal(elements.get('difficulty').attributes.get('aria-label'), 'Medium difficulty');
     assert.deepEqual(elements.get('difficulty').children.map(pip => pip.dataset.filled), ['true', 'true', 'false']);
