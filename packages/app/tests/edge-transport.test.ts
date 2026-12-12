@@ -570,7 +570,7 @@ test('refused initial admission stops automatic retries even with a subscriber',
     const failures: boolean[] = [];
     h.client.subscribe(() => {}, (lost) => failures.push(lost));
     const initial = h.client.state(); await flush();
-    const rejected = assert.rejects(initial, /full or temporarily unavailable/);
+    const rejected = assert.rejects(initial, /could not connect\. The round may be full/);
     h.sockets[0].close(1006, ''); await rejected; await flush();
     assert.ok(failures.includes(true));
     assert.equal(h.sockets.length, 1);
