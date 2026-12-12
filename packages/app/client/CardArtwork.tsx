@@ -4,6 +4,7 @@ import type { PixelDocument } from './pixel-art-model';
 import type { PixelArtResult } from './PixelArtEditor';
 import { uploadCardArt, listCardArt, deleteCardArt } from './card-art-request';
 import { isEdgeRuntime } from './api';
+import { PartBoundary } from './ErrorScreen';
 import { Button, Modal } from './ui';
 import { Check, Trash2 } from './icons';
 import './card-artwork.css';
@@ -104,7 +105,7 @@ export function CardArtwork({ artId, csrf, disabled, onChange, onBusyChange }: {
     {!!busy && <p role="status" className="card-artwork__status">{busy}</p>}
     {!!error && <p role="alert" className="card-maker__field-error">{error}</p>}
     {!!notice && <p role="status" className="card-artwork__status">{notice}</p>}
-    {editor && <Suspense fallback={<p role="status">Opening pixel editor…</p>}><PixelArtEditor initialDocument={document} initialSource={source} onApply={applyPixels} onClose={() => { if (!busy) setEditor(false); }} /></Suspense>}
+    {editor && <PartBoundary><Suspense fallback={<p role="status">Opening pixel editor…</p>}><PixelArtEditor initialDocument={document} initialSource={source} onApply={applyPixels} onClose={() => { if (!busy) setEditor(false); }} /></Suspense></PartBoundary>}
     {libraryOpen && <Modal title="Your saved images" onClose={() => { if (!busy) { setLibraryOpen(false); setRemoving(null); } }}>
       <div className="card-artwork__library">
         <p>Choose an image for this card. A source is the original used to make pixel or ASCII art.</p>

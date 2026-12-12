@@ -1,5 +1,6 @@
 import React, { Component, type ReactNode } from 'react';
 import { errorContent, type ErrorKind } from '../shared/error-pages.js';
+import { isChunkLoadError, STUDIO_UPDATED } from './stale-build';
 
 export function ErrorScreen({ kind = 'missing', onRetry, retrying = false, overlay = typeof location !== 'undefined' && /^\/overlay(?:\/|$)/.test(location.pathname) }: {
   kind?: ErrorKind;
@@ -25,6 +26,21 @@ export function ErrorScreen({ kind = 'missing', onRetry, retrying = false, overl
       <p className="baited-error__code">{copy.code}<span aria-hidden="true">/</span>Baited</p>
     </div>
   </main></>;
+}
+
+/**
+ * Wraps a lazily loaded part. When its files are gone after a deploy, it says so in place
+ * and the rest of Studio keeps the streamer's work. Any other render error goes up to
+ * AppErrorBoundary as before.
+ */
+export class PartBoundary extends Component<{ children: ReactNode }, { error: unknown }> {
+  state: { error: unknown } = { error: null };
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  render() {
+    if (this.state.error === null) return this.props.children;
+    if (!isChunkLoadError(this.state.error)) throw this.state.error;
+    return <p role="alert" className="card-maker__field-error">{STUDIO_UPDATED}</p>;
+  }
 }
 
 /** Render failures only. Network, microphone and permission errors keep their own recovery UI. */

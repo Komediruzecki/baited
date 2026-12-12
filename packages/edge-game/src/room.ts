@@ -606,7 +606,7 @@ export class ChannelRoom extends DurableObject<Env> {
     // Headers are freshly constructed by the gateway, never copied from callers.
     const identity = JSON.parse(request.headers.get('x-edge-identity') ?? 'null') as AuthIdentity | null;
     if (!identity) return json({error:'Access denied.'},403);
-    if(this.pilot() && identity.role==='viewer' && !identity.stableIdentity) return json({error:'Sign into Twitch to join this pilot.'},401);
+    if(this.pilot() && identity.role==='viewer' && !identity.stableIdentity) return json({error:'Sign in to Twitch to play.'},401);
     await this.reconcile();
     if (this.channel && !this.current(identity)) return json({error:'Authorization changed. Reconnect.'},401);
     if (!identityIsCurrent(identity, identity.channelId, this.generation, this.now)) return json({error:'Authorization changed. Reconnect.'},401);

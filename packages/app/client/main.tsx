@@ -61,7 +61,8 @@ import { MicrophoneFeedback } from './microphone-feedback';
 import { StudioQuickControls, type QuickSetting } from './StudioQuickControls';
 import { StudioLogo } from './StudioLogo';
 import { StudioPixelField } from './StudioPixelField';
-import { AppErrorBoundary, ErrorScreen } from './ErrorScreen';
+import { AppErrorBoundary, ErrorScreen, PartBoundary } from './ErrorScreen';
+import { installStaleBuildReload, sessionStore, setUnsavedWork } from './stale-build';
 import { isKnownAppPath, sessionErrorKind, type ErrorKind } from '../shared/error-pages.js';
 import { useSmoothScroll } from './smooth-scroll';
 import 'lenis/dist/lenis.css';
@@ -224,6 +225,10 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
   const voiceContextGate = useRef(new VoiceGuessContextGate());
   const [restartTakeId, setRestartTakeId] = useState<string | null>(null);
   const [cardsDirty, setCardsDirty] = useState(false);
+  useEffect(() => {
+    setUnsavedWork(cardsDirty);
+    return () => setUnsavedWork(false);
+  }, [cardsDirty]);
   const [cardsBusy, setCardsBusy] = useState(false);
   const [leaveCards, setLeaveCards] = useState<(() => void) | null>(null);
   const selectTab = (next: string) => {
@@ -1299,9 +1304,9 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
             </>
           )}
           {tab === 'community' && <Community game={g} />}
-          {tab === 'cards' && <React.Suspense fallback={<section className="panel" role="status">Opening your card library…</section>}><CardLibrary csrf={session.csrf!} difficulty={g.settings.difficulty}
+          {tab === 'cards' && <PartBoundary><React.Suspense fallback={<section className="panel" role="status">Opening your card library…</section>}><CardLibrary csrf={session.csrf!} difficulty={g.settings.difficulty}
             offline={offline} pronunciationDisabled={consent || micStatus !== 'off' || active || paused || settling || !!pendingCatch}
-            onDirtyChange={setCardsDirty} onBusyChange={setCardsBusy} onDeckChange={refreshDeck} /></React.Suspense>}
+            onDirtyChange={setCardsDirty} onBusyChange={setCardsBusy} onDeckChange={refreshDeck} /></React.Suspense></PartBoundary>}
           {tab === 'setup' && (
             <Setup
               studio={studio}
@@ -2508,4 +2513,5 @@ function App() {
     <Landing session={session} reload={reload} />
   );
 }
+installStaleBuildReload(window, sessionStore());
 createRoot(document.getElementById('root')!).render(<AppErrorBoundary><App /></AppErrorBoundary>);

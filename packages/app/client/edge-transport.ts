@@ -208,7 +208,7 @@ export class EdgeRoomTransport {
         // Revocation before expiry and explicit capacity refusals never auto-retry.
         const expired = !!this.credentials && this.credentials.tokenExpiresAt <= Date.now();
         const refusal = [4001, 4408, 4429].includes(event.code) || !expired && event.code === 1008;
-        if (!initialized) reject(Object.assign(new Error('This pilot may be full or temporarily unavailable. Try again later.'), { refused: refusal }));
+        if (!initialized) reject(Object.assign(new Error('Baited could not connect. The round may be full, so try again in a minute.'), { refused: refusal }));
         if (!refusal) this.scheduleRetry();
       };
     });
