@@ -36,7 +36,7 @@ test('tiers are ordered, named and drawn; the row centres on the current win', (
   // Fire is drawn as pixel flames; the big tiers reuse card art. No tier uses the bomb.
   assert.equal(streakArtFile('twin', 'extension'), 'streak-twin.svg');
   assert.equal(streakArtFile('ultraviolet', 'client'), '/brand/streak-flame-violet.svg');
-  assert.equal(streakArtFile('volcano', 'extension'), 'card-volcano.png');
+  assert.equal(streakArtFile('volcano', 'extension'), 'card-volcano.webp');
   for (const tier of streakTiers)
     for (const surface of ['client', 'extension'] as const)
       assert.doesNotMatch(streakArtFile(tier.art, surface), /bomb|undefined/);

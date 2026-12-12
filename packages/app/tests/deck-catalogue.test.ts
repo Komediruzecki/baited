@@ -30,7 +30,7 @@ test('the 100-card catalogue has distinct playable words and complete, consisten
       const card = catalogue.find(entry => entry.word === word)!;
       assert.equal(card.difficulty, difficulty);
       assert.deepEqual(card.clues, clues);
-      assert.equal(cardArtFile(word), `card-${word}.png`);
+      assert.equal(cardArtFile(word), `card-${word}.webp`);
       assert.match(card.ink, /^#[0-9a-f]{6}$/i);
       for (const forbidden of [word, ...forbiddenClues(word, difficulty)]) {
         assert.equal(spoils(card.example, forbidden), false,

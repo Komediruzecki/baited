@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { illustratedWords, streakFlameFiles } from '../extension/presentation.js';
+import { cardArtFile, illustratedWords, streakFlameFiles } from '../extension/presentation.js';
 
 export const EXTENSION_FILES = Object.freeze([
   'viewer.html', 'config.html', 'overlay.html', 'tokens.css', 'card.css', 'styles.css', 'overlay.css',
@@ -13,7 +13,7 @@ export const EXTENSION_FILES = Object.freeze([
   'assets/Inter-OFL.txt', 'assets/RussoOne-OFL.txt',
   'assets/baited-pixel-white.svg', 'assets/back-prism.webp',
   ...streakFlameFiles.map((file) => `assets/${file}`),
-  ...illustratedWords.map((word) => `assets/card-${word}.png`),
+  ...illustratedWords.map((word) => `assets/${cardArtFile(word)}`),
 ]);
 export const HELPER_URL = 'https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js';
 export const DEFAULT_EXTENSION_RELEASE_VERSION = '0.0.1';

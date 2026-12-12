@@ -54,7 +54,7 @@ test('OBS result card cannot expose an unconfirmed word through text or artwork'
 });
 
 test('native card artwork is restricted to the approved local assets', () => {
-  assert.equal(cardArtFile('VOLCANO'), 'card-volcano.png');
+  assert.equal(cardArtFile('VOLCANO'), 'card-volcano.webp');
   for (const word of ['unknown', '../volcano', '<Pineapple>', 'volcano?token=example'])
     assert.equal(cardArtFile(word), null);
 });

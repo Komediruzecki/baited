@@ -68,7 +68,7 @@ test('overlay shows the face to viewers, only the back to the broadcaster, and c
     assert.equal(elements.get('front-word').textContent, 'VOLCANO');
     assert.equal(elements.get('front-word').style.color, '#ff743c');
     assert.equal(elements.get('front-question').textContent, 'Where would you never build a house?');
-    assert.equal(elements.get('front-art').attributes.get('src'), './assets/card-volcano.png');
+    assert.equal(elements.get('front-art').attributes.get('src'), './assets/card-volcano.webp');
     assert.match(allText(), /Lava/);
     assert.doesNotMatch(allText(), /private-token/);
     // The card lands face down, then turns over for a viewer.
