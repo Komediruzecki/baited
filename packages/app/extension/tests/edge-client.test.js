@@ -96,7 +96,7 @@ test('refused pilot admission stops automatically and leaves a visible manual re
     h.client.authorize(auth());
     Socket.opened[0].close(1006, ''); // Browser view of a rejected HTTP429 upgrade.
     assert.equal(h.statuses.at(-1).kind, 'unavailable');
-    assert.match(h.statuses.at(-1).message, /full or temporarily unavailable/);
+    assert.match(h.statuses.at(-1).message, /could not connect\. The round may be full/);
     assert.equal(h.timers.size, 0);
     h.client.refresh();
     assert.equal(Socket.opened.length, 2);

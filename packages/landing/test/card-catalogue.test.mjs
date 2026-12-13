@@ -24,10 +24,11 @@ test('the expanded gallery covers the playable deck with accurate restrictions a
   }
 })
 
-test('each card is an unchanged, recorded image in the landing, app and native Extension', async () => {
+test('each card is an unchanged, recorded image in the landing and app, with a recorded derivative in the native Extension', async () => {
   const manifests = await Promise.all(['manifest', 'expansion-a', 'expansion-b', 'expansion-60-a', 'expansion-60-b', 'expansion-100'].map(async (name) =>
     JSON.parse(await readFile(new URL(`../../app/public/cards/proofs/${name}.json`, import.meta.url), 'utf8'))
   ))
+  const derived = JSON.parse(await readFile(new URL('../../app/extension/assets/card-art.json', import.meta.url), 'utf8')).cards
   const assets = manifests.flatMap(({ assets }) => assets)
   assert.equal(assets.length, cards.length)
   assert.equal(new Set(assets.map(({ id }) => id)).size, cards.length)
@@ -38,7 +39,6 @@ test('each card is an unchanged, recorded image in the landing, app and native E
     const files = [
       new URL(`../../app/public/cards/proofs/${card.word}.png`, import.meta.url),
       new URL(`../site${card.art}`, import.meta.url),
-      new URL(`../../app/extension/assets/${cardArtFile(card.word)}`, import.meta.url),
     ]
     for (const file of files) {
       const bytes = await readFile(file)
@@ -48,5 +48,15 @@ test('each card is an unchanged, recorded image in the landing, app and native E
       assert.equal(bytes.readUInt32BE(20), record.height)
       assert.equal(bytes[25], 6, `${card.word}: original must have RGBA transparency`)
     }
+    // The Extension ships a panel-sized derivative (packages/app/extension/assets/PROVENANCE.md). Its receipt must
+    // name this card's unchanged original, and the shipped file must be the recorded output.
+    const receipt = derived.find(({ word }) => word === card.word)
+    assert.ok(receipt, `${card.word}: missing Extension derivation receipt`)
+    assert.equal(receipt.source, `public/cards/proofs/${card.word}.png`)
+    assert.equal(receipt.sourceSha256, record.sha256, `${card.word}: derived from a different original`)
+    assert.equal(receipt.file, cardArtFile(card.word))
+    const shipped = await readFile(new URL(`../../app/extension/assets/${receipt.file}`, import.meta.url))
+    assert.equal(createHash('sha256').update(shipped).digest('hex'), receipt.sha256, `${card.word}: Extension art differs from its receipt`)
+    assert.equal(shipped.length, receipt.bytes)
   }
 })
