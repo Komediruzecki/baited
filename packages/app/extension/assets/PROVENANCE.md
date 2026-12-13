@@ -14,7 +14,13 @@
 
 `baited-wordmark-b.png` is retained as the earlier approved B exploration, superseded by the owner's original-logo decision. SHA-256: `582e724d1a5d9b9b69e2b7105c3905ebf9cf6e71262afa4015be8ffbff79efd7`. The app copy at `public/brand/baited-wordmark-b.png` is identical. Neither is the current displayed logo. The landing's A/B/C proofs remain preserved in `packages/landing/site/lab/brand/`.
 
-The eighteen `card-*.png` files are byte-identical copies of the corresponding approved illustrations in `public/cards/proofs/`: banana, penguin, microwave, dragon, volcano, monocle, pizza, robot, rocket, pirate, cactus, jellyfish, telescope, saxophone, octopus, boomerang, narwhal and parachute. They were originally generated with an image model for this project and approved by the owner. The source images remain unchanged.
+## Card illustrations, 2026-12-12
+
+The 101 `card-*.webp` files are 512 × 512 lossless WebP display derivatives of the approved illustrations in `public/cards/proofs/` (the 100-card deck plus `bait`). They were originally generated with an image model for this project and approved by the owner. The source images remain unchanged; the landing still ships byte-identical PNG copies.
+
+`scripts/sync-card-art.mjs` makes them with ImageMagick (`-filter Lanczos -resize 512x512 -strip`, lossless WebP, method 6) and records each source hash, output hash, size and tool version in `card-art.json`. `node scripts/sync-card-art.mjs --check` and `tests/extension-card-art.test.ts` fail when an original changes or a derivative is edited by hand. Lossless keeps every resized pixel; only the resize changes the picture.
+
+Why: the panel draws card art at 133 CSS px and the video overlay at up to 168 CSS px, so 512 px covers a 3x phone screen. The 1254 px PNG copies made an active round load 1,037 KiB on a phone, over Twitch's 1 MB guideline for mobile Extensions (3.2), and made the upload ZIP 66 MB. Until 12 December 2026 these files were byte-identical PNG copies of the originals.
 
 ## Prism back, 2026-10-28
 
@@ -26,4 +32,4 @@ Every card is the landing's approved Cut Open card: a code-drawn face with the G
 
 `extension/presentation.js` lists the exact supported artwork names. Unknown words receive no art. The viewer removes the image source when authorization or role changes because the filename itself can reveal the word. The packaged illustrations are a public artwork set; the active word is selected and authorized by the server.
 
-`card-bait.png` is a byte-identical copy of the owner-selected worm-and-hook illustration `concepts/bait-card-illustrations/bait-lure.png` (31 October 2026). Its app copy is `public/cards/proofs/bait.png`. It is artwork for the prepared BAIT recording round, separate from the normal 100-card deck. The alternative bomb and logo artwork remains in concepts for later use.
+`card-bait.webp` is derived, like the deck cards above, from `public/cards/proofs/bait.png`, the app copy of the owner-selected worm-and-hook illustration `concepts/bait-card-illustrations/bait-lure.png` (31 October 2026). It has no generation receipt, so `card-art.json` pins its source hash. It is artwork for the prepared BAIT recording round, separate from the normal 100-card deck. The alternative bomb and logo artwork remains in concepts for later use.

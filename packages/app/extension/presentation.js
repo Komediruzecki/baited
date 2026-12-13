@@ -118,7 +118,7 @@ const artWords = new Set(illustratedWords);
 
 export function cardArtFile(word) {
   if (typeof word !== 'string' || !artWords.has(word.toLowerCase())) return null;
-  return `card-${word.toLowerCase()}.png`;
+  return `card-${word.toLowerCase()}.webp`;
 }
 
 const artUuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -218,7 +218,7 @@ const flameFiles = { flame: 'streak-flame.svg', twin: 'streak-twin.svg', blaze: 
 /** Image for a tier's art: an `assets/` file name in the Extension, a site path elsewhere. */
 export function streakArtFile(art, surface) {
   const card = { volcano: 'volcano', dragon: 'dragon', rocket: 'rocket' }[art];
-  if (surface === 'extension') return card ? `card-${card}.png` : flameFiles[art];
+  if (surface === 'extension') return card ? `card-${card}.webp` : flameFiles[art];
   return card ? `/cards/proofs/${card}.png` : `/brand/${flameFiles[art]}`;
 }
 

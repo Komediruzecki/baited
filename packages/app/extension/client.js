@@ -295,15 +295,15 @@ export function createEdgeExtensionClient({ config, path, parse, onData, onStatu
       }
       if (event.code === 4408 || event.code === 4429) {
         connectedOnce = false; retryUntil = 0;
-        report('unavailable', 'This pilot is full or busy. Try again later.');
+        report('unavailable', 'Baited is busy or this round is full. Try again in a minute.');
         return;
       }
       if (!visible) return;
-      // Browsers hide a refused upgrade's HTTP status (including a full pilot's
+      // Browsers hide a refused upgrade's HTTP status (including a full room's
       // 429). New viewers wait for manual retry; admitted viewers get a bounded
       // recovery window after losing a previously healthy connection.
       if (!connectedOnce) {
-        report('unavailable', 'This pilot may be full or temporarily unavailable. Try again later.');
+        report('unavailable', 'Baited could not connect. The round may be full, so try again in a minute.');
         return;
       }
       if (!retryUntil) retryUntil = now() + 300000;
@@ -335,7 +335,7 @@ export function createEdgeExtensionClient({ config, path, parse, onData, onStatu
         const payload = JSON.parse(atob(value.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
         if (object(payload) && typeof payload.opaque_user_id === 'string' && payload.opaque_user_id.startsWith('A')) {
           authorization = null; connectedOnce = false;
-          report('signin', 'Sign in to Twitch to join this pilot. You do not need to share your identity.');
+          report('signin', 'Sign in to Twitch to play. You do not need to share your identity with Baited.');
           return;
         }
         if (object(payload) && typeof payload.opaque_user_id === 'string' && typeof payload.role === 'string')
