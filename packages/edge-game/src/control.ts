@@ -27,7 +27,7 @@ const MODERATION_TYPES = ['channel.chat.message_delete', 'channel.chat.clear_use
 const OPERATOR_LISTED = 100;
 const CONTROL_MAPS = ['pending', 'sessions', 'channels', 'dedupe', 'inbox', 'channelSentAt', 'channelSentWindow', 'commandCooldowns'] as const;
 const readyState = (): ControlState => ({ version: 1, pending: {}, sessions: {}, channels: {}, dedupe: {}, inbox: {}, queue: [],
-  sentAt: [], channelSentAt: {}, commandCooldowns: {}, pausedUntil: 0, receipts: [], nextValidationAt: 0 });
+  sentAt: [], channelSentAt: {}, commandCooldowns: {}, pausedUntil: 0, receipts: [] });
 const json = (value: unknown, status = 200, extra: HeadersInit = {}) => new Response(JSON.stringify(value), { status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...extra } });
 const denied = () => json({ error: 'Access denied.' }, 403);
@@ -150,6 +150,25 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if (monthlyHours && (meterUsage(this.data.usage, 0, Date.now())?.ms ?? 0) >= monthlyHours * 3_600_000) return 'month';
     return this.livePlaces(channel.id) >= liveChannels ? 'full' : null;
   }
+  private signedIn(): Set<string> { return new Set(Object.values(this.data.sessions).map((session) => session.channelId)); }
+  /** Stored Twitch tokens in the order their hourly checks are due. `null` is the bot. */
+  private tokenChecks(): { id: string | null; at: number }[] {
+    if (!this.running()) return [];
+    const due = (holder: { validatedAt: number; validationRetryAt?: number }) => Math.max(holder.validatedAt + CONTROL_LIMITS.validationMs, holder.validationRetryAt ?? 0);
+    const checks: { id: string | null; at: number }[] = Object.values(this.data.channels).filter((channel) => channel.credentials && this.allowed(channel))
+      .map((channel) => ({ id: channel.id, at: due(channel) }));
+    if (this.data.bot) checks.push({ id: null, at: due(this.data.bot) });
+    return checks.sort((a, b) => a.at - b.at);
+  }
+  /** Drops the registration unused for longest. Its room keeps packs, images and scores; a later sign-in only gets a new OBS link. */
+  private forgetUnused(): boolean {
+    const signedIn = this.signedIn(), listed = allowedLogins(this.env), before = Date.now() - CONTROL_LIMITS.forgetChannelMs;
+    const [oldest] = Object.values(this.data.channels).filter((channel) => !channel.blocked && channel.chatWanted === false && !channel.pendingDeletion?.length &&
+      !signedIn.has(channel.id) && !listed.has(channel.login) && (channel.lastStudioAt ?? 0) <= before).sort((a, b) => (a.lastStudioAt ?? 0) - (b.lastStudioAt ?? 0));
+    if (!oldest) return false;
+    delete this.data.channels[oldest.id]; delete this.data.channelSentAt[oldest.id]; delete this.data.channelSentWindow?.[oldest.id];
+    return true;
+  }
   private configured(): boolean {
     try {
       publicOrigin(this.env); admissionMode(this.env); pilotLimits(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
@@ -177,10 +196,14 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       // Every path (OAuth, verification, revoke, stop, idle and recovery) goes
       // through this checkpoint. Assign projection revisions here so a delayed
       // cross-object push can never overwrite a later connection decision.
+      const signedIn = this.signedIn();
       for (const channel of Object.values(this.data.channels)) {
+        // The token serves only the hourly check of a connected account. Chat itself runs on the app's own token.
+        if (channel.chatWanted === false && !signedIn.has(channel.id)) delete channel.credentials;
         const previous = this.committed.channels[channel.id];
         const connected = this.allowed(channel) && channel.chatWanted !== false && channel.subscriptionStatus === 'enabled';
-        channel.connectionRevision = (previous?.connectionRevision ?? 0) +
+        // A new registration starts at the clock: the room may remember a higher number from one that was forgotten.
+        channel.connectionRevision = (previous?.connectionRevision ?? Math.floor(Date.now() / 1000)) +
           (!previous?.connectionRevision || previous.connectionConnected !== connected ? 1 : 0);
         channel.connectionConnected = connected;
       }
@@ -243,7 +266,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     }
     const expiry = Object.values(this.data.pending).map((s) => s.expiresAt).concat(Object.values(this.data.sessions).map((s) => s.expiresAt));
     if (expiry.length) deadlines.push(Math.min(...expiry));
-    if (this.running() && (Object.values(this.data.channels).some((c) => this.allowed(c)) || this.data.bot)) deadlines.push(this.data.nextValidationAt || now + CONTROL_LIMITS.validationMs);
+    const check = this.tokenChecks()[0]; if (check) deadlines.push(check.at);
     if (deadlines.length) await this.ctx.storage.setAlarm(Math.max(now + 1000, Math.min(...deadlines)));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -577,7 +600,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if (pending.kind === 'bot') {
       if (c.id !== this.env.EDGE_BOT_USER_ID) return json({ error: 'Use the configured bot account to connect Baity.' }, 403, clear);
       this.data.bot = { user: { id: c.id, login: c.login, name: c.name }, credentials: await this.seal(c, `bot:${c.id}`), validatedAt: c.validatedAt };
-      this.data.nextValidationAt ||= Date.now() + CONTROL_LIMITS.validationMs; await this.persist();
+      await this.persist();
       return new Response(null, { status: 302, headers: { ...clear, location: `${publicOrigin(this.env)}/studio`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     }
     if (c.id === this.env.EDGE_BOT_USER_ID) return json({ error: 'Sign in with your own channel, not the bot account.' }, 403, clear);
@@ -586,7 +609,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if (existing?.blocked) return refused('blocked', 'Baited is switched off for this channel.', 403, clear);
     if (!open && !this.allowed(existing) && Object.values(this.data.channels).filter((channel) => this.allowed(channel)).length >= maximumChannels(this.env))
       return refused('full', 'The pilot channel limit has been reached.', 409, clear);
-    if (!existing && Object.keys(this.data.channels).length >= (open ? CONTROL_LIMITS.registeredOpen : CONTROL_LIMITS.registered))
+    if (!existing && Object.keys(this.data.channels).length >= (open ? CONTROL_LIMITS.registeredOpen : CONTROL_LIMITS.registered) && !this.forgetUnused())
       return refused('full', 'The pilot channel registry is full.', 409, clear);
     // Another sign-in replaces this channel's oldest one, so an account can only use up its own places.
     const sessions = Object.entries(this.data.sessions);
@@ -611,7 +634,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     const token = randomToken(); const sessionId = await sha256(token);
     for (const id of ended) delete this.data.sessions[id];
     this.data.sessions[sessionId] = { channelId: c.id, csrf: randomToken(), expiresAt: Date.now() + CONTROL_LIMITS.sessionMs };
-    this.data.nextValidationAt ||= Date.now() + CONTROL_LIMITS.validationMs; await this.persist();
+    await this.persist();
     await this.roomControl(c.id, { type: 'connection', status: this.data.channels[c.id]!.subscriptionStatus === 'enabled' ? 'connected' : 'disconnected',
       detail: 'Connecting Twitch chat.', login: c.login }).catch(() => {});
     if (ended.length) await this.roomControl(c.id, { type: 'disconnect', sessionIds: ended }).catch(() => {});
@@ -1151,18 +1174,18 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       const sealed = await this.seal(credentials, identity);
       await this.serial(async () => {
         const value = current(); if (!value) return;
-        value.credentials = sealed; value.validatedAt = credentials.validatedAt;
+        value.credentials = sealed; value.validatedAt = credentials.validatedAt; delete value.validationRetryAt;
         if (channelId) this.data.channels[channelId]!.scopes = credentials.scopes;
         await this.persist();
       });
     } catch (error) {
       await this.serial(async () => {
-        if (!current()) return;
+        const value = current(); if (!value) return;
         if (error instanceof Error && error.message === 'token_revoked') {
           if (channelId) await this.revokeChannel(this.data.channels[channelId]!);
           else { delete this.data.bot; this.data.queue = []; await this.persist(); }
         } else {
-          this.data.nextValidationAt = Math.min(this.data.nextValidationAt || Infinity, Date.now() + 5 * 60_000);
+          value.validationRetryAt = Date.now() + CONTROL_LIMITS.validationRetryMs;
           await this.persist();
         }
       });
@@ -1185,12 +1208,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
           this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', event.eventId); return false;
         });
       const channel = Object.values(this.data.channels).find((c) => this.needsSubscription(c) && (c.subscriptionRetryAt ?? 0) <= Date.now());
-      const validate: (string | null)[] = [];
-      if (this.running() && this.data.nextValidationAt && this.data.nextValidationAt <= Date.now()) {
-        this.data.nextValidationAt = Date.now() + CONTROL_LIMITS.validationMs;
-        validate.push(...Object.values(this.data.channels).filter((c) => this.allowed(c)).map((c) => c.id));
-        if (this.data.bot) validate.push(null);
-      }
+      const validate = this.tokenChecks().filter((check) => check.at <= Date.now()).slice(0, CONTROL_LIMITS.validationsPerAlarm).map((check) => check.id);
       await this.persist(); return { stopping: stopping?.id, subscribe: channel?.id, validate, pending };
     });
     if (!work) return;
