@@ -107,6 +107,39 @@ Incoming WS messages receive a 20:1 request ratio; outgoing WS messages have no 
 
 The pilot has observability disabled and no Containers, D1, Queues, Workers AI, upload scanner or R2 workload. That avoids adding services the built-in-deck pilot does not need. Its CPU limit and admission controls reduce exposure; they do not impose a hard monthly spending ceiling.
 
+### Spending limits
+
+Cloudflare can stop usage-based billing at an amount the account owner sets, with separate limits for Workers and for Durable Objects ([Workers](https://developers.cloudflare.com/workers/platform/spend-management/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/spend-management/), read 22 December 2026). At the limit, new requests, SQL operations and new alarms are blocked until the next billing period or a higher limit. Stored data is excluded, and the invoice can still end slightly over.
+
+A limit covers every application on the account that uses the product, not only Baited. `EDGE_MONTHLY_STREAM_HOURS` is there so Baited stops first.
+
+### Measured per action
+
+Counted on 22 December 2026 from the real gateway, Control and Room code in the local Workers runtime (`rowsWritten` of each SQL statement plus one per `setAlarm`). Nothing was deployed.
+
+| Action | Worker requests | DO requests | Rows written |
+|---|---:|---:|---:|
+| Chat message, no round running | 1 | 2 | 12 (all in Control) |
+| Chat message in a round, new player | 1 | 2 | 30 |
+| Chat message in a round, returning player | 1 | 2 | 22 |
+| Viewer joins | 1 | 2 | 1 |
+| Microphone lease renewal | 1 | 2 | 5 |
+| Audio progress frame | 0 | 0.05 | 0.1 |
+| Spoken sentence | 0 | 0.1 | 4 |
+| Round start and end, 60 players | 2 | 4 | 180 |
+
+Rows written cost more than everything else together. Outgoing messages are free, so viewers cost little: locally, one room updated 1,000 connections in 21 ms and 2,000 in 47 ms.
+
+Full price of one live hour (chat on, microphone on, 18 rounds, Room awake throughout), before any included usage:
+
+| Chat | Rows written | Cost |
+|---|---:|---:|
+| 5 messages/minute, 8 players | 14,000 | $0.02 |
+| 40 messages/minute, 40 players | 58,000 | $0.07 |
+| 600 messages/minute, 100 players (the per-channel limits) | 675,000 | $0.70 |
+
+The shared Control object adds up to $4.20 a month when it never sleeps.
+
 ## Illustrative monthly traffic and costs
 
 Assume **100 viewers per channel, two hours/day for 30 days**, one initial viewer connection per day, one chat message/person/minute, microphone enabled throughout, and continuous capture for the progress-message calculation. Assume all account inclusions remain available. These are arithmetic scenarios, not usage measurements.
@@ -137,7 +170,7 @@ If all ten channels play in the same daily two-hour window, duration stays below
 
 That is below the 400,000 inclusion. Staggered sessions change the shared Control duration: ten non-overlapping two-hour sessions per day could keep Control active for 600 hours/month. With the same 600 total Room-hours, the deliberately conservative always-awake estimate becomes 552,960 GB-s, or $12.50 rounded duration overage. Actual eligible idle gaps can reduce that; these are duration scenarios, not measured bills. Holding all eleven objects awake 24/7 for 30 days instead would use 3,649,536 GB-s and add $50 in rounded duration overage. The pilot uses hibernation and disconnects idle chat after the configured Studio inactivity timeout (15 minutes by default); provider subscription deletion is retried until confirmed.
 
-Storage is the remaining important uncertainty. At 3.6M chat events, an illustrative five billed row writes/event is 18M writes; twenty is 72M. Those are not measured counts. Stable-ID Room storage removes unnecessary list shifting, and Control checkpoints write only changed SQLite records. Receipt indexes, deletion, Control inbox processing and checkpoint metadata still count. The pilot's bounded data and existing card assets do not require a large database; a real invoice estimate still needs measured row/CPU counters and remaining account allowances.
+At 3.6M chat events, the measured 12 rows for a message outside a round is 43M rows written, close to the 50M included, and messages in a round write about twice as much. Stable-ID Room storage removes unnecessary list shifting, and Control checkpoints write only changed SQLite records. The pilot's bounded data and existing card assets do not require a large database. A real invoice also depends on the account's remaining allowances.
 
 ## Baity: a speed limit, not a wallet
 
