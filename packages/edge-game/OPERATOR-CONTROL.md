@@ -11,6 +11,7 @@ Requests with an `Origin` or `Cookie` header, a different destination, URL crede
 - `GET /api/operator/status` returns the current state.
 - `POST /api/operator/pilot`, `Content-Type: application/json`, changes it. Body: `{ "enabled": false, "expectedRevision": 3, "reason": "Finished testing for today" }`. `expectedRevision` must match the latest status. `reason` must be 1–200 characters without control characters. Unknown fields are rejected.
 - `POST /api/operator/card-art`, `Content-Type: application/json`, moderates one channel's card images (see [Card images](#card-images)).
+- `POST /api/operator/channel`, `Content-Type: application/json`, blocks one channel or lifts its block (see [Blocking a channel](#blocking-a-channel)).
 
 The status and pilot requests return:
 
@@ -22,8 +23,10 @@ The status and pilot requests return:
   revision: number,
   status: 'running' | 'stopping' | 'stopped',
   updatedAt: number | null,
-  channels: Array<{
+  admission: 'allowlist' | 'open',
+  channels: Array<{ // at most 100: live channels first, then the most recently used
     login: string,
+    blocked: boolean,
     chatConnected: boolean,
     subscriptionStatus: string,
     pendingDeletion: number,
@@ -40,19 +43,24 @@ The status and pilot requests return:
   stats: {
     registeredChannels: number,
     connectedChats: number,
+    liveChannels: number, // chat on or connecting: the live places in use
+    blockedChannels: number,
+    monthHours: number, // connected hours this calendar month (UTC), all channels
     pendingSubscriptions: number,
     queuedAnnouncements: number,
     activeSessions: number
   },
   limits: {
     streamers: number,
+    liveChannels: number,
+    monthlyHours: number, // 0 is no limit
     participantsPerChannel: number,
     viewerSocketsPerChannel: number
   }
 }
 ```
 
-`configured` means the master flag and required pilot configuration are valid. `pendingSubscriptions` counts subscriptions awaiting **removal**, not subscriptions to create. Channel counts are current application activity, not billing measurements. Unavailable room stats stay explicitly unavailable. Responses do not include credentials, session IDs, hidden cards, clues, transcripts, or chat content. The stop reason is stored for the last operator transition, but is not included in status.
+`configured` means the master flag and required pilot configuration are valid. `pendingSubscriptions` counts subscriptions awaiting **removal**, not subscriptions to create. The counts in `stats` cover every registered channel, listed or not. Channel counts are current application activity, not billing measurements. Unavailable room stats stay explicitly unavailable. Responses do not include credentials, session IDs, hidden cards, clues, transcripts, or chat content. The stop reason is stored for the last operator transition, but is not included in status.
 
 Errors have a safe `code`: `operator_auth` (401), `invalid_request` (400; unsupported content type is 415), `stale_revision`, `cleanup_pending`, or `pilot_not_configured` (409). Malformed JSON returns 400. Refresh status after a conflict; do not blindly retry an enable with a newer revision.
 
@@ -77,10 +85,16 @@ Viewers get an image only through a URL the room signed for one round and one im
 To act on a report:
 
 1. `POST /api/operator/card-art` with `{ "login": "channelname", "action": "purge", "removePacks": false, "reason": "Reported image, 2 Nov" }`. The room deletes every image, retires every signed URL, refuses new uploads and sends viewers a card without the image. `removePacks: true` also deletes the channel's packs, so rounds return to the built-in deck. Cards that pointed at a deleted image show the type-led design.
-2. To remove the channel from the pilot as well, take its login out of `EDGE_CHANNEL_LOGIN_ALLOWLIST` in `wrangler.pilot.jsonc` and deploy (see `PILOT.md`).
+2. To remove the channel as well, [block it](#blocking-a-channel). In allowlist mode, also take its login out of `EDGE_CHANNEL_LOGIN_ALLOWLIST` in `wrangler.pilot.jsonc` and deploy (see `PILOT.md`).
 3. `{ "login": "channelname", "action": "allow", "reason": "..." }` lets uploads resume; it restores nothing.
 
 The response is `{ login, uploads, removedImages, removedBytes, removedPacks }`. `login` must belong to a registered channel (`unknown_channel`, 404); a room that does not confirm returns `room_unavailable` (503). This works while the pilot is stopped.
+
+## Blocking a channel
+
+`POST /api/operator/channel` with `{ "login": "channelname", "action": "block", "reason": "..." }` signs the channel out, disconnects chat, removes its Twitch subscriptions and stored Twitch tokens, and refuses its next sign-in with its own page. `"action": "unblock"` lets it sign in again. The response is `{ login, blocked }`; a login that never signed in returns `unknown_channel` (404).
+
+The block belongs to the Twitch account id, so renaming the channel does not lift it. Card packs, images and scores stay; purge images separately if that is the reason.
 
 ## Safe first installation on an existing pilot
 

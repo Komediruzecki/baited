@@ -586,7 +586,10 @@ test('configured participant and viewer socket caps are enforced while keeping S
     await connectedStudio(mf,'viewer',token('viewer',{opaque_user_id:'U457',user_id:'457'}));
     const response = await mf.dispatchFetch(await endpoint(mf,'socket'),{headers:{origin:ORIGIN,upgrade:'websocket',
       'sec-websocket-protocol':`baited.v1, baited.auth.${token('viewer',{opaque_user_id:'U458',user_id:'458'})}`}});
-    assert.equal(response.status,429);
+    // The gateway accepts the panel's socket only to say the round is full; the room has not admitted it.
+    assert.equal(response.status,101);
+    const refusal = new Promise<number>((resolve) => response.webSocket!.addEventListener('close',(event) => resolve(event.code)));
+    response.webSocket!.accept(); assert.equal(await refusal,4429);
     await connectedStudio(mf,'overlay');
     for (let index=0;index<3;index++) {
       const result = await stub.chatFixture({eventId:`limited-player-${index}`,channelId:'123',at:Date.now(),kind:'message',

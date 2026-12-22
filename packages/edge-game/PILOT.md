@@ -16,8 +16,11 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 
 | Configuration | Active value | Meaning |
 | --- | --- | --- |
+| `EDGE_ADMISSION` | `allowlist` | Who may sign in. `allowlist` admits only the logins below. `open` admits any Twitch channel and treats that list as reserved places. See [Opening to any channel](#opening-to-any-channel). |
 | `EDGE_CHANNEL_LOGIN_ALLOWLIST` | `komediruzecki7,lakeeko,yahwehwastaken` | Three invited streamer channels. OAuth must prove an allowlisted identity. A browser-supplied channel name grants nothing. |
-| `EDGE_MAX_CHANNELS` | `3` | Allowlist/registered-channel ceiling. Supports up to 10 after review. This is stricter than allowing 10 simultaneous games from an unlimited directory. |
+| `EDGE_MAX_CHANNELS` | `3` | Allowlist mode: the most channels that may register, up to 10. This is stricter than allowing 10 simultaneous games from an unlimited directory. |
+| `EDGE_MAX_LIVE_CHANNELS` | unset (same as `EDGE_MAX_CHANNELS`) | Open mode: channels with chat on at the same time, up to 50. |
+| `EDGE_MONTHLY_STREAM_HOURS` | unset (no limit) | Open mode: connected hours per calendar month (UTC), added up across all channels, before new games wait for the next month. |
 | `EDGE_MAX_PARTICIPANTS` | `100` | Distinct chat identities admitted to each round. A 101st identity remains in normal Twitch chat but is ignored by the game. Pilot implementation will not accept a value above 100. |
 | `EDGE_MAX_VIEWER_SOCKETS` | `100` | Concurrent viewer connections per channel; separate from participants. Up to 200 configurable after a deliberate capacity review. |
 | `EDGE_CHAT_EVENTS_PER_MINUTE` | `600` | Per-room chat processing budget. Twitch can still deliver more ordinary chat to the ingress. Do not raise this without reviewing the global replay table. |
@@ -39,6 +42,18 @@ The active microphone has a 30-second lease renewed every 10 seconds and is boun
 The active configuration uses `EDGE_CHANNEL_LOGIN_ALLOWLIST=komediruzecki7,lakeeko,yahwehwastaken` and `EDGE_MAX_CHANNELS=3`. The owner authorized the first two channels before activation and added Paolo (`yahwehwastaken`) on 2 November 2026. More allowlisted names than the configured ceiling fails validation; it does not select the first names. Any later expansion must update both settings together and receive authorization.
 
 Adding another invited streamer is a small config change: add the exact login, increase `EDGE_MAX_CHANNELS` as needed, review it, and redeploy configuration. Existing cookies do not grant a removed channel continued admission. Before removing a channel, disconnect its Twitch subscriptions and end its active test; do not rely on an allowlist edit alone as cleanup.
+
+### Opening to any channel
+
+Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it needs the owner's decision.
+
+- **Places.** A channel takes a live place when it turns chat on, and gives it back when it turns chat off or Studio has been idle for `EDGE_STUDIO_IDLE_MINUTES`. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
+- **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used. The list may hold as many logins as there are live places.
+- **Hours.** Control adds up connected time across all channels. At the limit new games wait for the next month and running games finish, so a month can end a few hours over.
+- **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once.
+- **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
+- **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room.
+- **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
 
 These limits bound admitted work, not the number of requests strangers can send to a public hostname. The gateway rate limiter is an additional abuse guard, not a guaranteed invoice ceiling. Twitch video viewers and Baited participants are different populations.
 
@@ -75,7 +90,7 @@ The same deployed update adds [microphone recovery](../app/docs/microphone-recov
 2. Let the existing PR checks validate the application, Extension, landing, review-host and edge package. The new edge checks also build the selected static pilot assets.
 3. Build the pilot frontend with `pnpm --filter @baited/edge-game build:pilot-assets`.
 4. Build a separately named native Extension ZIP with `EXTENSION_TRANSPORT=edge` and the exact pilot API/Studio origin. [`pilot-extension.env.tmpl`](./pilot-extension.env.tmpl) supplies the public configuration and the Proton reference for the public Extension client ID. A ZIP built with fixture values is not upload-ready. Pass `--version` explicitly to `packages/app/scripts/build-extension.mjs` (the script defaults to 0.0.1), plus distinct `--out-dir` and `--zip` paths. Match the owner-selected Twitch version; the currently prepared pilot ZIP is labeled 0.0.3.
-5. Review the actual Cloudflare account’s remaining included usage. The published allowances are shared with other projects; the $5 plan is not a hard spending cap.
+5. Review the actual Cloudflare account’s remaining included usage. The published allowances are shared with other projects, and the $5 plan is not a spending cap. Cloudflare has separate spending limits for Workers and for Durable Objects (see [`ARCHITECTURE-AND-COSTS.md`](./ARCHITECTURE-AND-COSTS.md#spending-limits)).
 6. Record the hostname, account, commit, test window, invited channels and stop procedure. The first activation is complete; changes to its scope or additional public routes need a separate owner decision.
 
 No workflow deploys this game Worker. A later merge can still trigger the existing development landing/Card Lab workflow; that does not update the game backend. The active config uses one exact custom domain, with `workers_dev: false`, `preview_urls: false` and synthetic auth disabled. A local build or PR merge is not a deployment instruction.
