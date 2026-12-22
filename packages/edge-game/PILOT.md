@@ -23,7 +23,7 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 | `EDGE_MONTHLY_STREAM_HOURS` | unset (no limit) | Open mode: connected hours per calendar month (UTC), added up across all channels, before new games wait for the next month. |
 | `EDGE_MAX_PARTICIPANTS` | `100` | Distinct chat identities admitted to each round. A 101st identity remains in normal Twitch chat but is ignored by the game. Pilot implementation will not accept a value above 100. |
 | `EDGE_MAX_VIEWER_SOCKETS` | `100` | Concurrent viewer connections per channel; separate from participants. Up to 200 configurable after a deliberate capacity review. |
-| `EDGE_CHAT_EVENTS_PER_MINUTE` | `600` | Per-room chat processing budget. Twitch can still deliver more ordinary chat to the ingress. Do not raise this without reviewing the global replay table. |
+| `EDGE_CHAT_EVENTS_PER_MINUTE` | `600` | Chat messages per channel and minute that reach the game, up to 1,200. The rest stays ordinary Twitch chat. Deletions and commands from the streamer and moderators always pass. |
 | `EDGE_BOT_MESSAGES_PER_30_SECONDS` | `15` | Global shared bot budget, configurable from 1 to 18. Not per channel. |
 | `EDGE_STUDIO_IDLE_MINUTES` | `15` default | Stop Twitch subscriptions after Studio stops refreshing its authenticated session. Supports 5–60 minutes. Explicit reconnection is required afterward. |
 | `EDGE_BOT_OWNER_LOGIN` | `komediruzecki7` | Only this signed-in operator may initiate the Baity account authorization flow. |
@@ -50,7 +50,7 @@ Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it 
 - **Places.** A channel takes a live place when it turns chat on, and gives it back when it turns chat off or Studio has been idle for `EDGE_STUDIO_IDLE_MINUTES`. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
 - **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used. The list may hold as many logins as there are live places.
 - **Hours.** Control adds up connected time across all channels. At the limit new games wait for the next month and running games finish, so a month can end a few hours over.
-- **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once.
+- **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once. A full registry makes room by forgetting the channel unused for longest, after at least 90 days: its packs and scores stay, and it gets a new OBS link when it returns.
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
 - **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
@@ -127,7 +127,7 @@ Local fixture results do not establish these live outcomes. The first run is a f
 
 ## Storage, privacy and stopping
 
-Room state includes the current round, bounded hint/review history, scores and command/event replay receipts. Control stores encrypted Twitch credentials, sessions, channel registration, bounded delivery retries and bot metadata. Audio is not sent; short final speech text can be used in catch/review state. Built-in artwork is static and public; the selected live word remains role-restricted.
+Room state includes the current round, bounded hint/review history, scores and command/event replay receipts. Control stores encrypted Twitch credentials, sessions, channel registration, bounded delivery retries and bot metadata. It deletes a channel's Twitch tokens once the streamer is signed out and chat is off. Audio is not sent; short final speech text can be used in catch/review state. Built-in artwork is static and public; the selected live word remains role-restricted.
 
 This pilot exposes Card Maker for word packs only, with no image tools, and no account deletion UI. Data deletion is an operator task with a reviewed exact channel/resource list. Disconnecting ends ingestion; it does not erase stored state or revoke every upstream Twitch grant. Retention/deletion automation is a production follow-up, not an implicit promise of this test.
 
