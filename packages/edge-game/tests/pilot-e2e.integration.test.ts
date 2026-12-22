@@ -26,9 +26,11 @@ before(async () => {
     import gateway from '../src/index.js';
     import { TwitchControl as BaseControl } from '../src/control.js';
     import { ChannelRoom as BaseRoom } from '../src/room.js';
-    const rooms = [];
+    const rooms = [], wait = globalThis.setTimeout; let soon = false;
+    globalThis.setTimeout = (run, ms, ...rest) => wait(run, soon && ms >= 60000 ? 400 : ms, ...rest);
     export default {fetch(request,env) {
       if (new URL(request.url).pathname === '/__fixture/rooms') return Response.json(rooms);
+      if (new URL(request.url).pathname === '/__fixture/look-soon') { soon = true; return Response.json(true); }
       // Miniflare dispatch preserves the synthetic HTTPS URL but replaces Host
       // with its loopback transport address. Restore the matching fixture host.
       const headers=new Headers(request.headers);headers.set('host',new URL(request.url).host);
@@ -421,6 +423,7 @@ async function startPilot(bindings: Record<string, string>) {
     control: async () => { const ns = await namespace('CONTROL'); return ns.get(ns.idFromName('control-v1')) as any; },
     room: async (id: string) => { const ns = await namespace('ROOMS'); return ns.get(ns.idFromName(`channel:${id}`)) as any; },
     rooms: async () => await (await mf.dispatchFetch(`${ORIGIN}/__fixture/rooms`)).json() as string[],
+    lookSoon: async () => { await (await mf.dispatchFetch(`${ORIGIN}/__fixture/look-soon`)).text(); },
     stop: async () => { closers.forEach((close) => close()); await mf.dispose(); } };
 }
 
@@ -437,8 +440,22 @@ test('a channel without Studio gets its answer from the gateway and never create
       const image = `/api/card-art/round/edge-987/${randomUUID()}/${randomUUID()}/${'a'.repeat(43)}.png`;
       assert.equal((await pilot.request(image, { headers: { origin: ORIGIN } })).status, 404);
       assert.deepEqual(await pilot.rooms(), [], 'a stranger cannot create storage for a channel number');
+      assert.equal((await (await pilot.request('/health')).json() as any).mode, admission === 'open' ? 'open-pilot' : 'allowlisted-pilot');
     } finally { await pilot.stop(); }
   }
+});
+
+test('a panel that was open before the first Studio sign-in joins the round afterwards', { timeout: 20_000 }, async () => {
+  const pilot = await startPilot({ EDGE_ADMISSION: 'open' });
+  try {
+    await pilot.lookSoon();
+    const viewer = pilot.panel('987', 'state');
+    await until(() => viewer.data.length, 'The panel got no answer.'); assert.equal(viewer.data[0].configured, false);
+    await sleep(700); assert.equal(pilot.sockets(), 1, 'nothing changed, so the panel keeps its socket');
+    await pilot.studioClient(await (await pilot.signIn('outsider')).session()).state();
+    await until(() => viewer.data.at(-1)?.configured === true, 'The panel never reached the room.');
+    assert.equal(viewer.data.at(-1).room.channel, 'outsider');
+  } finally { await pilot.stop(); }
 });
 
 test('a full round tells the next viewer so', { timeout: 20_000 }, async () => {
