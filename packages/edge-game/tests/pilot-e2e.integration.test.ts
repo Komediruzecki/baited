@@ -5,6 +5,7 @@ import { before, test } from 'node:test';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 import { EdgeRoomTransport, type EdgeBootstrap } from '../../app/client/edge-transport.js';
+import { createEdgeExtensionClient, readConfiguration, readState } from '../../app/extension/client.js';
 import { createLocalOptions } from '../scripts/local-options.mjs';
 import { nodeBuiltinGuard } from '../scripts/build.mjs';
 
@@ -25,7 +26,9 @@ before(async () => {
     import gateway from '../src/index.js';
     import { TwitchControl as BaseControl } from '../src/control.js';
     import { ChannelRoom as BaseRoom } from '../src/room.js';
+    const rooms = [];
     export default {fetch(request,env) {
+      if (new URL(request.url).pathname === '/__fixture/rooms') return Response.json(rooms);
       // Miniflare dispatch preserves the synthetic HTTPS URL but replaces Host
       // with its loopback transport address. Restore the matching fixture host.
       const headers=new Headers(request.headers);headers.set('host',new URL(request.url).host);
@@ -59,7 +62,7 @@ before(async () => {
       }
       async externalFetch(input, init={}) {
         const url=new URL(input), headers=new Headers(init.headers);
-        const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko'],yahwehwastaken:['789','yahwehwastaken'],bot:['999','baity_bot']};
+        const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko'],yahwehwastaken:['789','yahwehwastaken'],bot:['999','baity_bot'],outsider:['987','outsider']};
         if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/token') {
           const params=new URLSearchParams(init.body), code=params.get('code')||'komediruzecki7';
           return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,
@@ -87,6 +90,7 @@ before(async () => {
       }
     }
     export class ChannelRoom extends BaseRoom {
+      constructor(ctx, env) { super(ctx, env); rooms.push(ctx.id.toString()); }
       async pumpFixture() { await this.alarm(); }
       async inspectFixture() {
         return this.serial(async () => ({
@@ -115,10 +119,10 @@ const jsonPost = (body: unknown, headers: Record<string, string> = {}) => ({ met
 function cookies(response: Response) {
   return response.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ');
 }
-function viewerToken(channelId: string) {
+function viewerToken(channelId: string, user = '555') {
   const now = Math.floor(Date.now() / 1000);
   const parts = [{ alg: 'HS256', typ: 'JWT' }, { channel_id: channelId, role: 'viewer',
-    opaque_user_id: 'U555', user_id: '555', iat: now, exp: now + 300 }]
+    opaque_user_id: `U${user}`, user_id: user, iat: now, exp: now + 300 }]
     .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
   return `${parts}.${createHmac('sha256', Buffer.from(EXTENSION_SECRET, 'base64')).update(parts).digest('base64url')}`;
 }
@@ -349,4 +353,133 @@ for (const {count, commands, commandId} of [
     clients.forEach((client) => client.destroy());
     await mf.dispose();
   }
+});
+
+/** The same gateway, Control and rooms with other settings, plus the real Extension panel client. */
+async function startPilot(bindings: Record<string, string>) {
+  const options = createLocalOptions({ port: 0, statePath: false, script, bindings: {
+    EDGE_POC_ENABLED: 'false', EDGE_PILOT_ENABLED: 'true', EDGE_LOCAL_FIXTURE_AUTH: 'false',
+    EDGE_PUBLIC_ORIGIN: ORIGIN, EDGE_ALLOWED_HOSTS: 'pilot.test', EDGE_ALLOWED_ORIGINS: ORIGIN,
+    EDGE_PILOT_SECRET_B64: Buffer.alloc(32, 17).toString('base64'),
+    EDGE_TOKEN_ENCRYPTION_KEY_B64: Buffer.alloc(32, 29).toString('base64'), TWITCH_EXTENSION_SECRET_B64: EXTENSION_SECRET,
+    TWITCH_CLIENT_ID: 'fixture-client', TWITCH_CLIENT_SECRET: 'fixture-client-secret', TWITCH_EVENTSUB_SECRET: WEBHOOK_SECRET,
+    EDGE_BOT_USER_ID: '999', ...bindings,
+  } });
+  const worker = options.workers[0].config;
+  worker.env.CONTROL = { type: 'durable-object', worker: worker.name, exportName: 'TwitchControl' };
+  worker.exports.TwitchControl = { type: 'durable-object', storage: 'sqlite' };
+  const mf = new Miniflare(options); await mf.ready;
+  const closers: (() => void)[] = []; let opened = 0;
+  const request = (path: string, init: RequestInit = {}) => mf.dispatchFetch(`${ORIGIN}${path}`, {
+    redirect: 'manual', ...init, headers: { host: 'pilot.test', 'cf-connecting-ip': '192.0.2.43', ...Object.fromEntries(new Headers(init.headers)) },
+  } as any);
+  class Socket {
+    readyState = 0; bufferedAmount = 0; peer?: WebSocket;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: ((event: { code: number; reason: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(url: string, protocols: string[]) {
+      opened++;
+      void request(new URL(url).pathname, { headers: { origin: ORIGIN, upgrade: 'websocket', 'sec-websocket-protocol': protocols.join(', ') } }).then((response) => {
+        // A browser reports any refused upgrade as 1006, without its HTTP status.
+        if (response.status !== 101) { this.readyState = 3; this.onclose?.({ code: 1006, reason: '' }); return; }
+        const peer = response.webSocket!; this.peer = peer as unknown as WebSocket;
+        peer.addEventListener('message', (event) => this.onmessage?.({ data: String(event.data) }));
+        peer.addEventListener('close', (event) => { this.readyState = 3; this.onclose?.({ code: event.code, reason: event.reason }); });
+        this.readyState = 1; peer.accept();
+      });
+    }
+    send(value: string) { this.peer!.send(value); }
+    close(code = 1000, reason = '') { this.readyState = 3; this.peer?.close(code, reason); }
+  }
+  const signIn = async (code: string, headers: Record<string, string> = {}) => {
+    const start = await request('/auth/twitch'); const state = new URL(start.headers.get('location')!).searchParams.get('state');
+    const callback = await request(`/auth/twitch/callback?state=${state}&code=${code}`, { headers: { cookie: cookies(start as unknown as Response), ...headers } });
+    const cookie = cookies(callback as unknown as Response);
+    return { callback, cookie, session: async () => await (await request('/api/edge/session', { headers: { cookie } })).json() as EdgeBootstrap };
+  };
+  const setChat = async (studio: Awaited<ReturnType<typeof signIn>>, connected: boolean) => {
+    const { csrf } = await studio.session();
+    return request('/api/edge/chat', jsonPost({ connected }, { cookie: studio.cookie, 'x-csrf-token': csrf! }));
+  };
+  const studioClient = (bootstrap: EdgeBootstrap) => {
+    const transport = new EdgeRoomTransport({ origin: ORIGIN, bootstrap: async () => bootstrap, socket: (url, protocols) => new Socket(url, protocols) as unknown as WebSocket,
+      fetch: async (url, init) => await request(new URL(String(url)).pathname, { ...init, headers: { origin: ORIGIN, ...Object.fromEntries(new Headers(init?.headers)) } }) as unknown as Response });
+    closers.push(() => transport.destroy()); return transport;
+  };
+  /** The panel code from the uploaded Extension: same client, same parsers. */
+  const panel = (channelId: string, kind: 'config' | 'state', user?: string) => {
+    const data: any[] = [], statuses: { kind: string; message: string }[] = [];
+    const client = createEdgeExtensionClient({ config: { clientId: 'fixture', apiBaseUrl: ORIGIN, studioBaseUrl: ORIGIN, transport: 'edge' }, path: `/api/extension/${kind}`,
+      parse: kind === 'config' ? (value: unknown) => readConfiguration(value, ORIGIN) : readState, onData: (value: unknown) => data.push(value),
+      onStatus: (status: { kind: string; message: string }) => statuses.push(status), WebSocketImpl: Socket } as any);
+    closers.push(() => client.destroy()); client.authorize({ clientId: 'fixture', channelId, token: viewerToken(channelId, user) } as any);
+    return { client, data, statuses };
+  };
+  const namespace = async (name: string) => await mf.getDurableObjectNamespace(name);
+  return { request, signIn, setChat, studioClient, panel, sockets: () => opened,
+    control: async () => { const ns = await namespace('CONTROL'); return ns.get(ns.idFromName('control-v1')) as any; },
+    room: async (id: string) => { const ns = await namespace('ROOMS'); return ns.get(ns.idFromName(`channel:${id}`)) as any; },
+    rooms: async () => await (await mf.dispatchFetch(`${ORIGIN}/__fixture/rooms`)).json() as string[],
+    stop: async () => { closers.forEach((close) => close()); await mf.dispose(); } };
+}
+
+test('a channel without Studio gets its answer from the gateway and never creates a room', { timeout: 20_000 }, async () => {
+  for (const admission of ['allowlist', 'open']) {
+    const pilot = await startPilot({ EDGE_ADMISSION: admission });
+    try {
+      const setup = pilot.panel('987', 'config'), viewer = pilot.panel('987', 'state');
+      await until(() => setup.data.length && viewer.data.length, 'The panels got no answer.');
+      assert.deepEqual(setup.data[0], { connected: false, channelId: '987', channelName: null, studioUrl: `${ORIGIN}/studio` }, 'the setup page offers its Studio link');
+      assert.deepEqual(viewer.data[0], { configured: false, room: null });
+      await sleep(1500);
+      assert.equal(setup.statuses.at(-1)!.kind, 'connected'); assert.equal(pilot.sockets(), 2, 'no reconnect loop');
+      const image = `/api/card-art/round/edge-987/${randomUUID()}/${randomUUID()}/${'a'.repeat(43)}.png`;
+      assert.equal((await pilot.request(image, { headers: { origin: ORIGIN } })).status, 404);
+      assert.deepEqual(await pilot.rooms(), [], 'a stranger cannot create storage for a channel number');
+    } finally { await pilot.stop(); }
+  }
+});
+
+test('a full round tells the next viewer so', { timeout: 20_000 }, async () => {
+  const pilot = await startPilot({ EDGE_MAX_VIEWER_SOCKETS: '1' });
+  try {
+    await pilot.studioClient(await (await pilot.signIn('komediruzecki7')).session()).state();
+    const first = pilot.panel('123', 'state', '601'); await until(() => first.data.length, 'The first viewer did not connect.');
+    const second = pilot.panel('123', 'state', '602'); await until(() => second.statuses.at(-1)?.kind === 'unavailable', 'The second viewer got no answer.');
+    assert.match(second.statuses.at(-1)!.message, /this round is full/); assert.equal(second.data.length, 0);
+    assert.equal(first.statuses.at(-1)!.kind, 'connected');
+  } finally { await pilot.stop(); }
+});
+
+test('a refused sign-in reaches the browser as its own page', { timeout: 20_000 }, async () => {
+  const pilot = await startPilot({});
+  try {
+    const { callback } = await pilot.signIn('outsider', { accept: 'text/html' });
+    assert.equal(callback.status, 403); assert.match(callback.headers.get('content-type')!, /text\/html/);
+    const page = await callback.text(); assert.match(page, /This table is invite only/); assert.doesNotMatch(page, /start a fresh connection/);
+  } finally { await pilot.stop(); }
+});
+
+test('open admission: a channel nobody listed plays a round, and its place goes to the next one', { timeout: 30_000 }, async () => {
+  const pilot = await startPilot({ EDGE_ADMISSION: 'open', EDGE_MAX_LIVE_CHANNELS: '1', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'yahwehwastaken' });
+  try {
+    const player = await pilot.signIn('outsider'); assert.equal(player.callback.status, 302);
+    const waiting = await pilot.signIn('lakeeko'); assert.equal(waiting.callback.status, 302);
+    assert.equal((await waiting.session()).hold, 'full'); assert.equal((await pilot.setChat(waiting, true)).status, 409);
+    await sleep(1100); const control = await pilot.control(); await control.pumpFixture();
+    const studio = pilot.studioClient(await player.session()); await studio.state();
+    assert.equal(studio.current!.room!.connection.status, 'connected');
+    await studio.command({ type: 'microphone', armed: true, leaseId: randomUUID(), renew: false });
+    await studio.command({ type: 'start' });
+    const viewer = pilot.panel('987', 'state');
+    await until(() => typeof viewer.data.at(-1)?.room?.round?.target === 'string', 'The viewer did not get the secret word.');
+    assert.equal((await pilot.request('/api/twitch/eventsub', signedChat('987', 'open-clue'))).status, 204);
+    assert.equal((await (await pilot.room('987')).inspectFixture()).participants, 1);
+    const round = studio.current!.room!.round!;
+    await studio.command({ type: 'end', roundId: round.id, epoch: round.epoch });
+    assert.equal((await pilot.setChat(player, false)).status, 200);
+    assert.equal((await pilot.setChat(waiting, true)).status, 200, 'the freed place needs no new sign-in');
+    assert.equal((await pilot.setChat(player, true)).status, 409);
+  } finally { await pilot.stop(); }
 });

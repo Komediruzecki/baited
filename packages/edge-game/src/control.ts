@@ -715,7 +715,9 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     return json({ allowed, ...(allowed ? { login: channel!.login, name: channel!.name, bot: {
       configured: !!this.env.EDGE_BOT_USER_ID, authorized: !!bot && bot.user.id === this.env.EDGE_BOT_USER_ID,
       channelAllowed: channel!.scopes.includes('channel:bot'), name: bot?.user.name ?? null,
-      canAuthorize: ID.test(this.env.EDGE_BOT_USER_ID ?? '') && channel!.login === (this.env.EDGE_BOT_OWNER_LOGIN ?? 'komediruzecki7') }, chatConnected: channel!.subscriptionStatus === 'enabled' } : {}) });
+      canAuthorize: ID.test(this.env.EDGE_BOT_USER_ID ?? '') && channel!.login === (this.env.EDGE_BOT_OWNER_LOGIN ?? 'komediruzecki7') }, chatConnected: channel!.subscriptionStatus === 'enabled' } :
+      // Only a running pilot can say that the channel itself is the reason.
+      this.running() ? { reason: 'channel' } : {}) });
   }
   private roomStub(channelId: string) { return this.env.ROOMS.get(this.env.ROOMS.idFromName(`channel:${channelId}`)); }
   private needsSubscription(channel: RegisteredChannel): boolean {
