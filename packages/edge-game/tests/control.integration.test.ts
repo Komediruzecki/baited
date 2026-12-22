@@ -332,6 +332,64 @@ test('a sixth sign-in ends only that channel\'s oldest Studio session', async ()
   } finally { await f.mf.dispose(); }
 });
 
+const studioOf = (f: Awaited<ReturnType<typeof fixture>>, cookie: string) => f.request('/api/edge/session', { headers: { cookie } }).then((r) => r.json()) as Promise<any>;
+async function setChat(f: Awaited<ReturnType<typeof fixture>>, cookie: string, connected: boolean) {
+  const { csrf } = await studioOf(f, cookie);
+  return f.request('/api/edge/chat', jsonPost({ connected }, { cookie, 'x-csrf-token': csrf }));
+}
+
+test('places are limited to channels with chat on, and a freed place needs no new sign-in', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'reserved_only', EDGE_MAX_LIVE_CHANNELS: '1' });
+  try {
+    const first = await login(f); const second = await login(f, 'outsider');
+    assert.equal(second.callback.status, 302, 'Studio and Cards stay open when every place is taken');
+    assert.equal((await studioOf(f, first.cookie)).hold, undefined);
+    assert.equal((await studioOf(f, second.cookie)).hold, 'full');
+    const state = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.equal(state.channels['987'].chatWanted, false); assert.equal(state.channels['987'].subscriptionStatus, 'offline');
+    const refused = await setChat(f, second.cookie, true);
+    assert.equal(refused.status, 409); const reason = await refused.json() as any;
+    assert.equal(reason.code, 'live_full'); assert.match(reason.error, /live places are taken/);
+    assert.equal((await setChat(f, first.cookie, true)).status, 200, 'a channel keeps the place it has');
+    assert.equal((await setChat(f, first.cookie, false)).status, 200);
+    assert.equal((await setChat(f, second.cookie, true)).status, 200);
+    assert.equal((await studioOf(f, second.cookie)).hold, undefined);
+    assert.equal((await setChat(f, first.cookie, true)).status, 409);
+  } finally { await f.mf.dispose(); }
+});
+
+test('a reserved channel connects when every place is taken', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'lakeeko', EDGE_MAX_LIVE_CHANNELS: '1' });
+  try {
+    await login(f, 'outsider'); const reserved = await login(f, 'lakeeko');
+    assert.equal((await studioOf(f, reserved.cookie)).hold, undefined);
+    assert.equal((await setChat(f, reserved.cookie, false)).status, 200);
+    assert.equal((await setChat(f, reserved.cookie, true)).status, 200);
+  } finally { await f.mf.dispose(); }
+});
+
+test('used-up monthly hours stop new games, keep running ones and restart with the month', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'reserved_only', EDGE_MONTHLY_STREAM_HOURS: '1' });
+  try {
+    const clock = (value: string) => f.request(`/__fixture/clock?at=${Date.parse(value)}`);
+    await clock('2027-01-31T22:30:00Z');
+    const running = await login(f); await f.request('/__fixture/flush');
+    await clock('2027-01-31T23:00:00Z');
+    assert.equal((await login(f, 'outsider')).callback.status, 302);
+    const waiting = await login(f, 'lakeeko'); assert.equal((await setChat(f, waiting.cookie, false)).status, 200);
+    await clock('2027-01-31T23:40:00Z');
+    const late = await setChat(f, waiting.cookie, true);
+    assert.equal(late.status, 409); assert.equal((await late.json() as any).code, 'month_full');
+    let state = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.equal(state.channels['123'].chatWanted, true, 'the running game continues'); assert.equal(state.usage.month, '2027-01');
+    await clock('2027-02-01T00:04:00Z');
+    assert.equal((await setChat(f, waiting.cookie, true)).status, 200);
+    state = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.equal(state.usage.month, '2027-02'); assert.ok(state.usage.ms <= 5 * 60_000 * state.usage.live, `${state.usage.ms} ms counted`);
+    assert.equal((await studioOf(f, running.cookie)).channelId, '123');
+  } finally { await f.mf.dispose(); }
+});
+
 test('overlay bootstrap requires its fragment capability and exact same-origin POST', async () => {
   const f = await fixture();
   try {
