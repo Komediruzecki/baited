@@ -141,9 +141,13 @@ export const CONTROL_LIMITS = {
   registeredOpen: 1000,
   pendingOAuth: 1000,
   queue: 100,
-  // 10 channels x 600 admitted chat events/minute x 10 minutes, plus clock margin.
-  dedupe: 65_000,
-  inbox: 256,
+  /** Chat a room could not take yet, across every channel and for one of them. */
+  inbox: 1024,
+  inboxPerChannel: 64,
+  /** The game ignores chat older than this, so a stored message is worth nothing afterwards. */
+  chatRetryMs: 15_000,
+  /** Message ids remembered in memory. Rooms ignore any repeat that could change a game. */
+  handled: 5000,
   sessionMs: 12 * 60 * 60 * 1000,
   oauthMs: 10 * 60 * 1000,
   webhookMs: 10 * 60 * 1000,

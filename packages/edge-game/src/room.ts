@@ -949,7 +949,8 @@ export class ChannelRoom extends DurableObject<Env> {
     const modCommand=command!==null && MOD_COMMANDS.has(command) && this.game.data.settings.modCommands &&
       (event.userId===this.channel || (event.badges??[]).some(b=>['moderator','broadcaster'].includes(b)));
     // Ordinary chat outside a running round has no gameplay effect and needs
-    // neither a room checkpoint nor a receipt. Control deduplicates delivery.
+    // neither a room checkpoint nor a receipt. A repeat that arrives after the
+    // next round starts is older than that round, so the game ignores it.
     if(event.kind==='message' && this.game.phase!=='active' && !botCommand && !modCommand) return json({ok:true,ignored:true,reason:'room_idle'});
     const prior=this.ctx.storage.sql.exec('SELECT id FROM pilot_chat_receipt WHERE id=? AND expires>?',event.eventId,this.now).toArray();
     if(prior.length) return json({ok:true,duplicate:true});
@@ -958,7 +959,7 @@ export class ChannelRoom extends DurableObject<Env> {
     const pilot=structuredClone(this.pilotState);
     const candidate=this.bind(Game.restore(this.game.checkpoint(),()=>this.now));
     if(event.kind==='message') {
-      if(!this.takeRate(pilot,'chat',pilotLimits(this.env).chatPerMinute)) return this.ignoreChat(event.eventId,pilot,'pilot_chat_rate');
+      if(!modCommand && !this.takeRate(pilot,'chat',pilotLimits(this.env).chatPerMinute)) return this.ignoreChat(event.eventId,pilot,'pilot_chat_rate');
       const participants=candidate.round?.participants;
       if(!modCommand && !botCommand && participants && !participants.has(event.userId) && participants.size>=pilotLimits(this.env).participants) {
         return this.ignoreChat(event.eventId,pilot,'pilot_player_limit');

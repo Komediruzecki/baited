@@ -70,6 +70,9 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   private nextInboxPruneAt = 0;
   private webhookSecretHash = '';
   private providerTasks = new Map<string, Promise<unknown>>();
+  /** Chat this object already handed to a room. Losing both on a restart is harmless: rooms keep their own receipts and limits. */
+  private handled = new Set<string>();
+  private chatMinutes = new Map<string, { minute: number; n: number }>();
   private appTokenTask?: Promise<string>;
   private checkpointRows = new Map<string, string>();
   private legacyCheckpoint = false;
@@ -95,17 +98,9 @@ export class TwitchControl extends DurableObject<ControlEnv> {
         attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, delivered INTEGER NOT NULL DEFAULT 0)`);
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS inbox_expiry ON twitch_inbox(expires_at)');
       ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS inbox_pending ON twitch_inbox(delivered,next_at)');
-      ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS inbox_counts (id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL, pending INTEGER NOT NULL)');
-      // Only the first migration counts historical rows. Triggers keep capacity
-      // checks O(1), including retries, expiry and channel disconnect cleanup.
-      if (!ctx.storage.sql.exec('SELECT id FROM inbox_counts WHERE id=1').toArray().length)
-        ctx.storage.sql.exec('INSERT INTO inbox_counts SELECT 1,COUNT(*),COALESCE(SUM(delivered=0),0) FROM twitch_inbox');
-      ctx.storage.sql.exec(`CREATE TRIGGER IF NOT EXISTS inbox_insert AFTER INSERT ON twitch_inbox BEGIN
-        UPDATE inbox_counts SET total=total+1,pending=pending+(NEW.delivered=0) WHERE id=1; END`);
-      ctx.storage.sql.exec(`CREATE TRIGGER IF NOT EXISTS inbox_delete AFTER DELETE ON twitch_inbox BEGIN
-        UPDATE inbox_counts SET total=total-1,pending=pending-(OLD.delivered=0) WHERE id=1; END`);
-      ctx.storage.sql.exec(`CREATE TRIGGER IF NOT EXISTS inbox_delivery AFTER UPDATE OF delivered ON twitch_inbox BEGIN
-        UPDATE inbox_counts SET pending=pending+(NEW.delivered=0)-(OLD.delivered=0) WHERE id=1; END`);
+      // Earlier versions kept a receipt for every message and counted them with triggers. The receipts expire on their own.
+      for (const name of ['inbox_insert', 'inbox_delete', 'inbox_delivery']) ctx.storage.sql.exec(`DROP TRIGGER IF EXISTS ${name}`);
+      ctx.storage.sql.exec('DROP TABLE IF EXISTS inbox_counts');
       if (seedOperatorStop) {
         this.inboxQuery('DELETE FROM twitch_inbox WHERE delivered=0');
         await this.persist();
@@ -438,12 +433,11 @@ export class TwitchControl extends DurableObject<ControlEnv> {
         const signature = await verifyWebhook(request, body, this.env.TWITCH_EVENTSUB_SECRET);
         if (!signature) return denied();
         if (!this.running()) return new Response(null,{status:204});
-        const result = await this.serial(() => { this.prune(); return this.webhook(body, signature); });
+        const result = await this.serial(() => this.webhook(body, signature));
         if (result instanceof Response) return result;
-        // The inbox is already durable. Waiting for a Room must not occupy the
-        // shared control queue used by other channels and session revocation.
-        await this.deliver(result.delivery);
-        return new Response(null, { status: 204 });
+        // Waiting for a Room must not occupy the shared control queue used by
+        // other channels and session revocation.
+        return await this.deliver(result.event) ? new Response(null, { status: 204 }) : json({ error: 'Chat delivery is busy. Retry shortly.' }, 503);
       }
       // Room authentication must not wait behind a control operation delivering a
       // webhook into that same room. Read only the last committed auth snapshot.
@@ -879,7 +873,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     channel.deleteRetryAt = Date.now() + 1000; await this.persist();
     await this.roomControl(channel.id, { type: 'connection', status: 'disconnected', detail: 'Reconnecting Twitch chat.', login: channel.login }).catch(() => {});
   }
-  private async webhook(body: string, signature: NonNullable<Awaited<ReturnType<typeof verifyWebhook>>>): Promise<Response | { delivery: string }> {
+  private async webhook(body: string, signature: NonNullable<Awaited<ReturnType<typeof verifyWebhook>>>): Promise<Response | { event: TwitchChatEvent }> {
     const ignored = () => new Response(null, { status: 204 });
     let payload: Record<string, any> | null;
     try { payload = object(JSON.parse(body)); } catch { return ignored(); }
@@ -922,51 +916,56 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       message.text.length > 2000 || event.source_broadcaster_user_id && event.source_broadcaster_user_id !== channel.id)) return ignored();
     if (!primary && (!ID.test(event.target_user_id ?? '') || subscription.type === 'channel.chat.message_delete' && (typeof event.message_id !== 'string' || event.message_id.length > 128))) return ignored();
     if (primary && event.chatter_user_id === this.env.EDGE_BOT_USER_ID) return new Response(null, { status: 204 });
-    if (this.inboxQuery('SELECT id FROM twitch_inbox WHERE id = ?', signature.id).length) return ignored();
-    const counts = this.inboxQuery<{ total: number; pending: number }>('SELECT total,pending FROM inbox_counts WHERE id=1')[0]!;
-    if (counts.total >= CONTROL_LIMITS.dedupe || counts.pending >= CONTROL_LIMITS.inbox) return json({ error: 'Chat delivery is busy. Retry shortly.' }, 503);
+    // Twitch repeats a message whose answer got lost. While its first delivery runs, `deliver` joins the two.
+    if (this.handled.has(signature.id) || this.inboxQuery('SELECT id FROM twitch_inbox WHERE id = ?', signature.id).length) return ignored();
     const badges = Array.isArray(event.badges) ? event.badges.slice(0, 64).flatMap((b: unknown) => { const v = object(b); return typeof v?.set_id === 'string' && v.set_id.length <= 40 ? [v.set_id] : []; }) : [];
-    const normalized: TwitchChatEvent = { eventId: signature.id, channelId: channel.id, at: Date.parse(signature.timestamp),
+    const trusted = event.chatter_user_id === channel.id || badges.some((badge) => badge === 'moderator' || badge === 'broadcaster');
+    if (primary && !trusted && this.overChatLimit(channel.id)) return ignored();
+    return { event: { eventId: signature.id, channelId: channel.id, at: Date.parse(signature.timestamp),
       kind: primary ? 'message' : subscription.type === 'channel.chat.message_delete' ? 'delete' : 'clear-user',
       messageId: event.message_id, userId: primary ? event.chatter_user_id : event.target_user_id,
-      ...(primary ? { name: event.chatter_user_name.slice(0, 40), text: message!.text, badges } : {}) };
-    // Persist before delivery. Room deduplication makes a retry after eviction safe.
-    this.inboxQuery('INSERT INTO twitch_inbox (id,expires_at,next_at,payload) VALUES (?,?,?,?)', signature.id,
-      Math.max(Date.now(), normalized.at) + CONTROL_LIMITS.webhookMs, Date.now(), JSON.stringify(normalized));
-    await this.schedule();
-    return { delivery: normalized.eventId };
+      ...(primary ? { name: event.chatter_user_name.slice(0, 40), text: message!.text, badges } : {}) } };
   }
-  private async deliver(eventId: string): Promise<void> {
-    await this.providerOperation(`room-delivery:${eventId}`, async () => {
-      const event = await this.serial(async () => {
-        const row = this.inboxQuery<{ payload: string }>('SELECT payload FROM twitch_inbox WHERE id = ? AND delivered = 0', eventId)[0];
-        if (!row) return null;
-        const current = JSON.parse(row.payload) as TwitchChatEvent;
-        const channel = this.data.channels[current.channelId];
-        if (!this.allowed(channel) || channel.chatWanted === false) {
-          this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', eventId); await this.schedule(); return null;
-        }
-        return current;
-      });
-      if (!event) return;
-      let delivered = false;
+  /** The room has the same limit for its game. Stopping here keeps a huge chat from costing room time as well. */
+  private overChatLimit(channelId: string): boolean {
+    const minute = Math.floor(Date.now() / 60_000), count = this.chatMinutes.get(channelId);
+    if (count?.minute !== minute) { this.chatMinutes.set(channelId, { minute, n: 1 }); return false; }
+    return ++count.n > pilotLimits(this.env).chatPerMinute;
+  }
+  /** Gives one chat event to its room and stores it only if the room can't take it. False asks Twitch to send it again. */
+  private deliver(event: TwitchChatEvent): Promise<boolean> {
+    return this.providerOperation(`room-delivery:${event.eventId}`, async () => {
       try {
         const response = await internalFetch(this.roomStub(event.channelId), 'https://room.internal/internal/twitch-chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event) });
-        delivered = response.ok || response.status >= 400 && response.status < 500 && response.status !== 429;
-      } catch { /* Keep the committed inbox entry for a bounded, idempotent retry. */ }
-      await this.serial(async () => {
-        // Disconnect or another completed attempt may have removed the entry
-        // while the Room was working. Never resurrect a cancelled delivery.
-        const row = this.inboxQuery<{ attempts: number }>('SELECT attempts FROM twitch_inbox WHERE id = ? AND delivered = 0', eventId)[0];
-        if (!row) return;
-        if (delivered) this.inboxQuery('UPDATE twitch_inbox SET delivered = 1, payload = NULL WHERE id = ?', eventId);
-        else {
-          const attempts = row.attempts + 1;
-          this.inboxQuery('UPDATE twitch_inbox SET attempts = ?, next_at = ? WHERE id = ?', attempts, Date.now() + Math.min(60_000, 1000 * 2 ** Math.min(attempts, 6)), eventId);
+        if (response.ok || response.status >= 400 && response.status < 500 && response.status !== 429) {
+          this.handled.add(event.eventId);
+          if (this.handled.size > CONTROL_LIMITS.handled) this.handled.delete(this.handled.values().next().value!);
+          this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', event.eventId);
+          return true;
         }
-        await this.schedule();
-      });
+      } catch { /* The room may be restarting. */ }
+      return this.keepForRetry(event);
     });
+  }
+  /** Runs outside the control queue: a broken room can fail many events at once, and none of this waits between reading and writing. */
+  private async keepForRetry(event: TwitchChatEvent): Promise<boolean> {
+    const now = Date.now(), chat = event.kind === 'message', channel = this.data.channels[event.channelId];
+    const expires = chat ? event.at + CONTROL_LIMITS.chatRetryMs : Math.max(now, event.at) + CONTROL_LIMITS.webhookMs;
+    // A disconnect during the attempt cancels it.
+    if (!this.allowed(channel) || channel.chatWanted === false || expires <= now) {
+      this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', event.eventId); return true;
+    }
+    const attempts = (this.inboxQuery<{ attempts: number }>('SELECT attempts FROM twitch_inbox WHERE id = ?', event.eventId)[0]?.attempts ?? 0) + 1;
+    if (attempts === 1) {
+      const waiting = this.inboxQuery<{ total: number; own: number }>(`SELECT COUNT(*) AS total,COALESCE(SUM(json_extract(payload,'$.channelId')=?),0) AS own FROM twitch_inbox WHERE delivered=0`, channel.id)[0]!;
+      if (waiting.total >= CONTROL_LIMITS.inbox) return chat;
+      if (chat && waiting.own >= CONTROL_LIMITS.inboxPerChannel) return true;
+    }
+    this.inboxQuery(`INSERT INTO twitch_inbox (id,expires_at,next_at,attempts,payload) VALUES (?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET attempts=excluded.attempts,next_at=excluded.next_at`,
+    event.eventId, expires, now + Math.min(60_000, 1000 * 2 ** Math.min(attempts, 6)), attempts, JSON.stringify(event));
+    await this.schedule();
+    return true;
   }
   private async roomEvent(input: RoomAnnouncement): Promise<Response> {
     if (typeof input.eventId !== 'string' || input.eventId.length > 160 || !object(input.safeView) || !object(input.event)) return json({ error: 'Invalid event.' }, 400);
@@ -1172,12 +1171,19 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   async alarm(): Promise<void> {
     const work = await this.serial(async () => {
       if (!this.configured()) { await this.ctx.storage.deleteAlarm(); return null; }
-      this.prune();
+      this.nextInboxPruneAt = 0; this.prune();
       const idle = Object.values(this.data.channels).find((c) => this.allowed(c) && c.chatWanted !== false && c.lastStudioAt &&
         c.lastStudioAt + studioIdleMilliseconds(this.env) <= Date.now());
       if (idle) await this.stopChat(idle, 'Studio has been inactive. Connect Twitch chat when you return.');
       const stopping = Object.values(this.data.channels).find((c) => c.pendingDeletion?.length && (c.deleteRetryAt ?? 0) <= Date.now());
-      const pending = this.inboxQuery<{ id: string }>('SELECT id FROM twitch_inbox WHERE delivered = 0 AND next_at <= ? ORDER BY next_at LIMIT 8', Date.now()).map((row) => row.id);
+      // At most 16 per channel, so one broken room leaves places for the others.
+      const pending = this.inboxQuery<{ payload: string }>(`SELECT payload FROM (SELECT payload,next_at,ROW_NUMBER() OVER (PARTITION BY json_extract(payload,'$.channelId') ORDER BY next_at) AS place
+        FROM twitch_inbox WHERE delivered=0 AND next_at<=?) WHERE place<=16 ORDER BY next_at LIMIT 64`, Date.now()).map((row) => JSON.parse(row.payload) as TwitchChatEvent)
+        .filter((event) => {
+          const target = this.data.channels[event.channelId];
+          if (this.allowed(target) && target.chatWanted !== false) return true;
+          this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', event.eventId); return false;
+        });
       const channel = Object.values(this.data.channels).find((c) => this.needsSubscription(c) && (c.subscriptionRetryAt ?? 0) <= Date.now());
       const validate: (string | null)[] = [];
       if (this.running() && this.data.nextValidationAt && this.data.nextValidationAt <= Date.now()) {
@@ -1195,8 +1201,9 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if (work.subscribe) await this.subscribe(work.subscribe);
     await this.sendOne();
     for (const channelId of work.validate) await this.validateCredential(channelId);
-    // Retry waits are bounded individually but can add up across eight attempts.
-    // Finish due cleanup, subscriptions, announcements and auth checks first.
-    for (const eventId of work.pending) await this.deliver(eventId);
+    // A held room can take five seconds. Finish due cleanup, subscriptions,
+    // announcements and auth checks first, then retry side by side.
+    await Promise.all(work.pending.map((event) => this.deliver(event)));
+    if (work.pending.length) await this.schedule();
   }
 }
