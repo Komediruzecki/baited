@@ -1,4 +1,4 @@
-import { operatorAuthorized } from './operator-auth.js';
+import { OPERATOR_PATHS, operatorAuthorized } from './operator-auth.js';
 import { isKnownAppPath, withErrorDocument } from '../../app/shared/error-pages.js';
 import { authenticateRequest } from "./auth.js";
 import { CARD_REQUEST_BYTES, json, readBounded, readBoundedBytes } from "./protocol.js";
@@ -119,7 +119,7 @@ export default {
       return json({service:pilot?"baited-edge-pilot":"baited-edge-poc",enabled,mode:pilot?enabled?'allowlisted-pilot':'stopped':"synthetic-proof"});
     }
     try {
-      if(url.pathname==='/api/operator/status' || url.pathname==='/api/operator/pilot' || url.pathname==='/api/operator/card-art') {
+      if(OPERATOR_PATHS.includes(url.pathname)) {
         if(!destination(request,env)) return json({error:'Access denied.'},403);
         if(!operatorAuthorized(request,env)) return json({error:'Operator access denied.',code:'operator_auth'},401);
         return control(env).fetch(request);

@@ -78,6 +78,11 @@ export class FixtureControl extends TwitchControl {
       await this.serial(async()=>{const template=Object.values(this.data.sessions)[0];for(let i=0;Object.keys(this.data.sessions).length<100;i++)this.data.sessions['fixture-session-'+i]={...template};await this.persist();});
       return Response.json({ok:true});
     }
+    if (url.pathname==='/__fixture/many-channels') {
+      await this.serial(async()=>{const template=this.data.channels['123'];for(let i=0;Object.keys(this.data.channels).length<Number(url.searchParams.get('count'));i++){
+        const id=String(5000+i);this.data.channels[id]={...structuredClone(template),id,login:'fixture_'+i,chatWanted:false,subscriptionStatus:'offline',pendingDeletion:[],moderationSubscriptions:{},subscriptionId:undefined,lastStudioAt:1000+i};}await this.persist();});
+      return Response.json({ok:true});
+    }
     if (url.pathname==='/__fixture/fill-pending') {
       await this.serial(async()=>{for(let i=0;Object.keys(this.data.pending).length<1000;i++)this.data.pending['fixture-pending-'+i]={cookieHash:'x',kind:'broadcaster',expiresAt:Date.now()+600000};await this.persist();});
       return Response.json({ok:true});
@@ -113,7 +118,7 @@ export class FixtureControl extends TwitchControl {
     const url=new URL(input); const headers=new Headers(init.headers);
     const kind=url.pathname==='/oauth2/token' && new URLSearchParams(init.body).get('grant_type')==='client_credentials'?'token':url.pathname==='/oauth2/token' && new URLSearchParams(init.body).get('grant_type')==='authorization_code'?'oauth':url.pathname==='/helix/chat/messages'?'send':url.pathname==='/helix/eventsub/subscriptions'?init.method==='DELETE'?'delete':init.method==='POST'?'subscribe':'list':'';
     if(kind && this.holdProvider===kind){this.holdProvider='';this.heldProvider=kind;await new Promise(resolve=>{this.releaseProvider=resolve});this.releaseProvider=null;this.heldProvider='';}
-    const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko'],yahwehwastaken:['789','yahwehwastaken'],outsider:['987','outsider'],bot:['999','baity_bot'],wrongclient:['123','komediruzecki7'],missingscope:['123','komediruzecki7']};
+    const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko'],yahwehwastaken:['789','yahwehwastaken'],outsider:['987','outsider'],renamed:['987','outsider_renamed'],bot:['999','baity_bot'],wrongclient:['123','komediruzecki7'],missingscope:['123','komediruzecki7']};
     if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/token') {
       const params=new URLSearchParams(init.body);const code=params.get('code')||'komediruzecki7';
       return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,refresh_token:'fixture-refresh:'+code,expires_in:7200,scope:['user:read:chat','user:bot','channel:bot']});
@@ -947,6 +952,58 @@ test('operator API rejects browser requests, missing keys, stale revisions and m
   } finally {await f.mf.dispose();}
 });
 
+const operatorChannel = (body: unknown) => ({ ...operatorPost(false, 0), body: JSON.stringify(body) });
+test('an operator block ends sessions and chat, survives a rename and lifts on request', async () => {
+  const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY, EDGE_ADMISSION: 'open' });
+  try {
+    const { cookie } = await login(f, 'outsider'); const other = await login(f);
+    for (let i = 0; i < 3; i++) await f.request('/__fixture/flush');
+    const viewer = async (channelId: string) => (await f.request('/__fixture/authorize', jsonPost({ channelId, role: 'viewer' })).then((r) => r.json()) as any).allowed;
+    assert.equal(await viewer('987'), true);
+    const blocked = await f.request('/api/operator/channel', operatorChannel({ login: 'Outsider', action: 'block', reason: 'Fixture block' }));
+    assert.equal(blocked.status, 200); assert.deepEqual(await blocked.json(), { login: 'outsider', blocked: true });
+    assert.equal((await f.request('/api/edge/session', { headers: { cookie } })).status, 401);
+    assert.equal((await f.request('/api/edge/session', { headers: { cookie: other.cookie } })).status, 200);
+    assert.equal(await viewer('987'), false); assert.equal(await viewer('123'), true);
+    await f.request('/__fixture/flush');
+    let state = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.equal(state.channels['987'].pendingDeletion.length, 0, 'the chat subscriptions are removed'); assert.equal(state.channels['987'].credentials, undefined);
+    assert.ok((await f.request('/__fixture/room/987').then((r) => r.json()) as any[]).some((call) => call.body.type === 'disconnect'));
+    for (const code of ['outsider', 'renamed']) {
+      const refusal = (await login(f, code)).callback;
+      assert.equal(refusal.status, 403); assert.equal(refusal.headers.get('x-baited-error'), 'blocked');
+    }
+    assert.equal((await f.request('/api/operator/channel', operatorChannel({ login: 'outsider', action: 'unblock', reason: 'Fixture lift' }))).status, 200);
+    assert.equal((await login(f, 'renamed')).callback.status, 302);
+    state = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.equal(state.channels['987'].login, 'outsider_renamed'); assert.equal(state.channels['987'].blocked, undefined);
+  } finally { await f.mf.dispose(); }
+});
+test('operator channel requests are validated and need the operator key', async () => {
+  const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY });
+  try {
+    await login(f);
+    assert.equal((await f.request('/api/operator/channel', jsonPost({ login: 'komediruzecki7', action: 'block', reason: 'x' }))).status, 401);
+    for (const body of [{ login: 'komediruzecki7', action: 'remove', reason: 'x' }, { login: 'komediruzecki7', action: 'block', reason: ' ' },
+      { login: 'not a login', action: 'block', reason: 'x' }, { login: 'komediruzecki7', action: 'block', reason: 'x', extra: 1 }, null])
+      assert.equal((await f.request('/api/operator/channel', operatorChannel(body))).status, 400, JSON.stringify(body));
+    const missing = await f.request('/api/operator/channel', operatorChannel({ login: 'nobody_here', action: 'block', reason: 'x' }));
+    assert.equal(missing.status, 404); assert.equal((await missing.json() as any).code, 'unknown_channel');
+  } finally { await f.mf.dispose(); }
+});
+test('operator status lists at most 100 channels, live ones first, and counts them all', async () => {
+  const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY, EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'reserved_only', EDGE_MAX_LIVE_CHANNELS: '25', EDGE_MONTHLY_STREAM_HOURS: '290' });
+  try {
+    await login(f); for (let i = 0; i < 3; i++) await f.request('/__fixture/flush');
+    await f.request('/__fixture/many-channels?count=150');
+    const status = await f.request('/api/operator/status', { headers: operatorHeaders }).then((r) => r.json()) as any;
+    assert.equal(status.admission, 'open'); assert.equal(status.stats.registeredChannels, 150); assert.equal(status.channels.length, 100);
+    assert.equal(status.channels[0].login, 'komediruzecki7'); assert.equal(status.channels[0].chatConnected, true); assert.equal(status.channels[0].blocked, false);
+    assert.equal(status.channels[1].login, 'fixture_148', 'then the most recently used'); assert.equal(status.stats.liveChannels, 1); assert.equal(status.stats.connectedChats, 1);
+    assert.equal(typeof status.stats.monthHours, 'number'); assert.equal(status.limits.liveChannels, 25); assert.equal(status.limits.monthlyHours, 290);
+    assert.deepEqual(await f.request('/__fixture/room/5000').then((r) => r.json()), [], 'an unlisted channel room stays asleep');
+  } finally { await f.mf.dispose(); }
+});
 test('operator initial stop is durable and the master configuration cannot be overridden',async()=>{
   const f=await fixture({EDGE_OPERATOR_KEY:OPERATOR_KEY,EDGE_OPERATOR_INITIAL_ENABLED:'false',EDGE_PILOT_ENABLED:'false'});
   try {
