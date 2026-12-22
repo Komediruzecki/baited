@@ -6,6 +6,7 @@ import { CARD_ART_CHECK_HEADER, EDGE_CARD_ART_LIMITS } from "../../app/shared/ca
 import { pilotLimits, pilotLogins } from "./pilot-policy.js";
 import { pilotIngress } from "./ingress.js";
 import { internalFetch } from "./internal-fetch.js";
+import { channelNotSetUp, roomFull } from "./panel-socket.js";
 import type { Env } from "./room.js";
 export { ChannelRoom } from "./room.js";
 export { TwitchControl } from "./control.js";
@@ -57,6 +58,12 @@ async function studioOwner(request:Request,env:Env,change:boolean):Promise<Respo
   const auth=await internalFetch(control(env),new Request("https://control.internal/internal/studio-session",{method:"POST",headers,body:JSON.stringify({mutation:change})}));
   return auth.ok ? await auth.json() as {channelId:string;login:string} : auth;
 }
+type Admission={allowed?:boolean;login?:string;reason?:string};
+async function admit(env:Env,channelId:string,role:string,sessionId?:string):Promise<Admission> {
+  const response=await internalFetch(control(env),new Request("https://control.internal/internal/authorize",{method:"POST",
+    headers:{"content-type":"application/json"},body:JSON.stringify({channelId,sessionId,role})}));
+  return response.ok ? await response.json() as Admission : {};
+}
 const channelRoom=(env:Env,channelId:string)=>env.ROOMS.get(env.ROOMS.idFromName(`channel:${channelId}`));
 
 /** Studio's card library. Control checks the session (and the CSRF token for changes); the channel's room owns the data. */
@@ -101,6 +108,8 @@ async function roundArt(request:Request,env:Env,channelId:string,rest:string):Pr
   const url=new URL(request.url), origin=request.headers.get("origin");
   if(!["GET","HEAD"].includes(request.method)) return json({error:"Method not allowed."},405);
   if(url.search || (origin && !values(env.EDGE_ALLOWED_ORIGINS).includes(origin))) return json({error:"Not found."},404);
+  // Asking for a room creates it. Only a channel that signed in to Studio has one.
+  if(!(await admit(env,channelId,"viewer")).allowed) return cors(json({error:"Not found."},404),origin);
   const response=await internalFetch(channelRoom(env,channelId),new Request(`https://room.internal/internal/card-art/round/edge-${channelId}/${rest}`,{method:request.method}));
   return cors(response,origin);
 }
@@ -158,11 +167,11 @@ export default {
       if(!auth.ok) return auth.response;
       if((route==="commands" && request.method!=="POST") || (route!=="commands" && request.method!=="GET")) return json({error:"Method not allowed."},405);
       const internalHeaders=new Headers({"x-edge-identity":JSON.stringify(auth.identity)});
+      const panel=pilot && auth.identity.authKind==="twitch-extension";
       if(pilot) {
         if(auth.identity.authKind!=="pilot-session" && auth.identity.authKind!=="twitch-extension") return json({error:"Access denied."},403);
-        const admission=await internalFetch(control(env),new Request("https://control.internal/internal/authorize",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({channelId:channel,sessionId:auth.identity.sessionId,role:auth.identity.authKind==='twitch-extension'?'viewer':auth.identity.role})}));
-        const data=await admission.json() as {allowed?:boolean;login?:string};
-        if(!admission.ok || !data.allowed || !data.login) return json({error:"This channel is not connected to the pilot."},403);
+        const data=await admit(env,channel,panel?'viewer':auth.identity.role,auth.identity.sessionId);
+        if(!data.allowed || !data.login) return panel && auth.protocol && data.reason==="channel" ? channelNotSetUp() : json({error:"This channel is not connected to the pilot."},403);
         internalHeaders.set("x-edge-channel-login",data.login);
       }
       if(auth.protocol) internalHeaders.set("upgrade","websocket");
@@ -173,6 +182,7 @@ export default {
       }
       const room=env.ROOMS.get(env.ROOMS.idFromName(`channel:${channel}`));
       const response=await internalFetch(room,new Request(`https://room.internal/${route}`,{method:request.method,headers:internalHeaders,body}));
+      if(panel && auth.protocol && response.status===429) return roomFull();
       return cors(response,request.headers.get("origin"));
     } catch { return withErrorDocument(request,json({error:"The pilot is temporarily unavailable. Try again shortly."},503)); }
   },
