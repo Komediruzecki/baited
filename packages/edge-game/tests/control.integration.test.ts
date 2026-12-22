@@ -91,8 +91,19 @@ export class FixtureControl extends TwitchControl {
     }
     if (url.pathname==='/__fixture/many-channels') {
       await this.serial(async()=>{const template=this.data.channels['123'];for(let i=0;Object.keys(this.data.channels).length<Number(url.searchParams.get('count'));i++){
-        const id=String(5000+i);this.data.channels[id]={...structuredClone(template),id,login:'fixture_'+i,chatWanted:false,subscriptionStatus:'offline',pendingDeletion:[],moderationSubscriptions:{},subscriptionId:undefined,lastStudioAt:1000+i};}await this.persist();});
+        const id=String(5000+i);this.data.channels[id]={...structuredClone(template),id,login:'fixture_'+i,chatWanted:false,subscriptionStatus:'offline',pendingDeletion:[],moderationSubscriptions:{},subscriptionId:undefined,lastStudioAt:Number(url.searchParams.get('last')||1000)+i};}await this.persist();});
       return Response.json({ok:true});
+    }
+    if (url.pathname==='/__fixture/token-channels') {
+      await this.serial(async()=>{for(let id=6000;id<6000+Number(url.searchParams.get('count'));id++){const login='fixture_'+id,scopes=['user:read:chat','user:bot','channel:bot'];
+        this.data.channels[id]={id:String(id),login,name:login,active:true,scopes,validatedAt:1,overlayKeyHash:'x',subscriptionStatus:'offline',chatWanted:false,lastStudioAt:Date.now(),
+          credentials:await this.seal({id:String(id),login,name:login,accessToken:'fixture-access:u'+id,refreshToken:'fixture-refresh',expiresAt:Date.now()+7200000,scopes,validatedAt:1},'channel:'+id)};
+        this.data.sessions['fixture-session-'+id]={channelId:String(id),csrf:'x',expiresAt:Date.now()+3600000};}await this.persist();});
+      return Response.json({ok:true});
+    }
+    if (url.pathname==='/__fixture/forget') {await this.serial(async()=>{delete this.data.channels[url.searchParams.get('id')];this.data.sessions={};await this.persist();});return Response.json({ok:true});}
+    if (url.pathname==='/__fixture/run-alarm') {
+      this.validated=[];this.failValidation=url.searchParams.get('fail')||'';await this.alarm();return Response.json(this.validated);
     }
     if (url.pathname==='/__fixture/fill-pending') {
       await this.serial(async()=>{for(let i=0;Object.keys(this.data.pending).length<1000;i++)this.data.pending['fixture-pending-'+i]={cookieHash:'x',kind:'broadcaster',expiresAt:Date.now()+600000};await this.persist();});
@@ -105,7 +116,7 @@ export class FixtureControl extends TwitchControl {
     }
     if (url.pathname==='/__fixture/expire-inbox') {this.ctx.storage.sql.exec('UPDATE twitch_inbox SET expires_at=0');this.nextInboxPruneAt=0;this.prune();return Response.json({ok:true});}
     if (url.pathname==='/__fixture/validate-hold') {
-      this.holdValidation=true;this.data.nextValidationAt=1;this.validationTask=this.alarm();this.ctx.waitUntil(this.validationTask);return Response.json({ok:true});
+      this.holdValidation=true;this.data.channels['123'].validatedAt=1;this.validationTask=this.alarm();this.ctx.waitUntil(this.validationTask);return Response.json({ok:true});
     }
     if (url.pathname==='/__fixture/validation-status') return Response.json({holding:!!this.releaseValidation});
     if (url.pathname==='/__fixture/validation-release') {this.releaseValidation?.();await this.validationTask;return Response.json({ok:true});}
@@ -135,8 +146,9 @@ export class FixtureControl extends TwitchControl {
       return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,refresh_token:'fixture-refresh:'+code,expires_in:7200,scope:['user:read:chat','user:bot','channel:bot']});
     }
     const code=(headers.get('authorization')||'').split('fixture-access:')[1]||'komediruzecki7';
-    const [id,login]=users[code]||users.komediruzecki7;
+    const [id,login]=users[code]||(/^u\\d+$/.test(code)?[code.slice(1),'fixture_'+code.slice(1)]:users.komediruzecki7);
     if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/validate') {
+      this.validated?.push(id);if(this.failValidation===id)return new Response(null,{status:503});
       if(this.holdValidation){this.holdValidation=false;await new Promise(resolve=>{this.releaseValidation=resolve});this.releaseValidation=null;}
       return Response.json({client_id:code==='wrongclient'?'wrong':'fixture-client',user_id:id,login,expires_in:7200,scopes:code==='missingscope'?[]:code==='bot'?['user:write:chat','user:bot']:['user:read:chat','user:bot','channel:bot']});
     }
@@ -653,6 +665,69 @@ test('one broken room keeps a short waiting list, and deletions outlast the chat
   } finally { await f.mf.dispose(); }
 });
 
+test('Twitch tokens are kept only while a streamer is signed in or has chat on', async () => {
+  const f = await fixture();
+  try {
+    const stored = async () => !!(await f.request('/__fixture/state').then((r) => r.json()) as any).channels['123'].credentials;
+    const bootstrap = async (cookie: string) => await f.request('/api/edge/session', { headers: { cookie } }).then((r) => r.json()) as any;
+    const { cookie } = await login(f); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    const first = await bootstrap(cookie);
+    assert.equal((await f.request('/api/logout', jsonPost({}, { cookie, 'x-csrf-token': first.csrf }))).status, 200);
+    assert.equal(await stored(), true, 'chat is still on');
+    await f.request('/__fixture/idle'); assert.equal(await stored(), false);
+    const again = await login(f); const second = await bootstrap(again.cookie);
+    assert.equal(second.overlayUrl, first.overlayUrl, 'the OBS link survives');
+    assert.equal(await stored(), true, 'signed in, chat off');
+    assert.equal((await f.request('/api/logout', jsonPost({}, { cookie: again.cookie, 'x-csrf-token': second.csrf }))).status, 200);
+    assert.equal(await stored(), false);
+  } finally { await f.mf.dispose(); }
+});
+
+test('hourly token checks take five accounts at a time and wait five minutes after a failure', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open' });
+  try {
+    const run = async (fail = '') => await f.request(`/__fixture/run-alarm?fail=${fail}`).then((r) => r.json()) as string[];
+    await f.request('/__fixture/token-channels?count=12');
+    assert.deepEqual(await run('6001'), ['6000', '6001', '6002', '6003', '6004']);
+    assert.deepEqual(await run(), ['6005', '6006', '6007', '6008', '6009']);
+    assert.deepEqual(await run(), ['6010', '6011']);
+    assert.deepEqual(await run(), [], 'the failed one is not tried again at once');
+    await f.request(`/__fixture/clock?at=${Date.now() + 301_000}`); assert.deepEqual(await run(), ['6001']);
+  } finally { await f.mf.dispose(); }
+});
+
+test('a full registry makes room by forgetting the channel unused for longest', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_MAX_LIVE_CHANNELS: '5', EDGE_OPERATOR_KEY: OPERATOR_KEY });
+  try {
+    const state = async () => await f.request('/__fixture/state').then((r) => r.json()) as any;
+    await login(f); await f.request('/__fixture/many-channels?count=1000');
+    assert.equal((await f.request('/api/operator/channel', { method: 'POST', headers: { ...operatorHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ login: 'fixture_0', action: 'block', reason: 'Fixture block' }) })).status, 200);
+    assert.equal((await login(f, 'outsider')).callback.status, 302);
+    const after = (await state()).channels;
+    assert.equal(Object.keys(after).length, 1000); assert.ok(after['987']); assert.ok(after['5000'].blocked, 'a block is never forgotten'); assert.equal(after['5001'], undefined);
+  } finally { await f.mf.dispose(); }
+  const busy = await fixture({ EDGE_ADMISSION: 'open', EDGE_MAX_LIVE_CHANNELS: '5' });
+  try {
+    await login(busy); await busy.request(`/__fixture/many-channels?count=1000&last=${Date.now() - 60 * 86_400_000}`);
+    const refused = await login(busy, 'outsider'); assert.equal(refused.callback.status, 409); assert.equal(refused.callback.headers.get('x-baited-error'), 'full');
+  } finally { await busy.mf.dispose(); }
+});
+
+test('a forgotten channel that returns connects its chat again', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_MAX_LIVE_CHANNELS: '5' });
+  try {
+    const connected = async () => (await f.request('/__fixture/room-connection/987').then((r) => r.json()) as any).connected;
+    const { cookie } = await login(f, 'outsider'); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    const { csrf } = await f.request('/api/edge/session', { headers: { cookie } }).then((r) => r.json()) as any;
+    for (const on of [false, true, false]) { assert.ok((await f.request('/api/edge/chat', jsonPost({ connected: on }, { cookie, 'x-csrf-token': csrf }))).ok); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush'); }
+    assert.equal(await connected(), false);
+    await f.request('/__fixture/forget?id=987');
+    await f.request(`/__fixture/clock?at=${Date.now() + 90 * 86_400_000}`);
+    await login(f, 'outsider'); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    assert.equal(await connected(), true, 'the room accepts the new registration');
+  } finally { await f.mf.dispose(); }
+});
+
 test('a full waiting list drops chat and asks Twitch to repeat a deletion', async () => {
   const f = await fixture();
   try {
@@ -792,10 +867,12 @@ test('Studio bootstrap heals a lost connection push with a durable monotonic pro
   const f = await fixture();
   try {
     await f.request('/__fixture/room-config/123?fail=true');
-    const { cookie } = await login(f); await f.request('/__fixture/flush');
+    const { cookie } = await login(f);
+    const pending = (await f.request('/__fixture/state').then(r => r.json()) as any).channels['123'];
+    await f.request('/__fixture/flush');
     const enabled = await f.request('/__fixture/state').then(r => r.json()) as any;
-    assert.equal(enabled.channels['123'].connectionConnected, true);
-    assert.equal(enabled.channels['123'].connectionRevision, 2);
+    assert.equal(pending.connectionConnected, false); assert.equal(enabled.channels['123'].connectionConnected, true);
+    const revision = enabled.channels['123'].connectionRevision; assert.equal(revision, pending.connectionRevision + 1);
     assert.equal((await f.request('/__fixture/room-connection/123').then(r => r.json()) as any).connected, false);
     assert.equal((await f.request('/api/edge/session', { headers: { cookie } })).status, 503, 'do not claim a successful bootstrap while Room is unavailable');
     await f.request('/__fixture/room-config/123');
@@ -803,11 +880,11 @@ test('Studio bootstrap heals a lost connection push with a durable monotonic pro
     assert.equal(bootstrap.channelId, '123');
     assert.equal((await f.request('/__fixture/room-connection/123').then(r => r.json()) as any).connected, true);
     await f.request('/api/edge/session', { headers: { cookie } });
-    assert.equal((await f.request('/__fixture/state').then(r => r.json()) as any).channels['123'].connectionRevision, 2, 'repeated bootstrap preserves its projection revision');
+    assert.equal((await f.request('/__fixture/state').then(r => r.json()) as any).channels['123'].connectionRevision, revision, 'repeated bootstrap preserves its projection revision');
     assert.equal((await f.request('/api/edge/chat', jsonPost({ connected: false }, { cookie, 'x-csrf-token': bootstrap.csrf }))).status, 200);
     const offline = await f.request('/__fixture/state').then(r => r.json()) as any;
     assert.equal(offline.channels['123'].connectionConnected, false);
-    assert.equal(offline.channels['123'].connectionRevision, 3, 'stopping and offline share the same disconnected projection');
+    assert.equal(offline.channels['123'].connectionRevision, revision + 1, 'stopping and offline share the same disconnected projection');
   } finally { await f.mf.dispose(); }
 });
 

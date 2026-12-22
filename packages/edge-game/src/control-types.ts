@@ -56,11 +56,13 @@ export interface RegisteredChannel extends TwitchUser {
   connectionRevision?: number;
   connectionConnected?: boolean;
   botGeneration?: number;
+  /** Stored only while the streamer is signed in or chat is on. */
   credentials?: EncryptedValue;
   overlayKey: EncryptedValue;
   overlayKeyHash: string;
   scopes: string[];
   validatedAt: number;
+  validationRetryAt?: number;
   subscriptionId?: string;
   moderationSubscriptions?: Record<string, string>;
   subscriptionStatus: 'pending' | 'enabled' | 'failed' | 'revoked' | 'stopping' | 'offline';
@@ -118,7 +120,7 @@ export interface ControlState {
   pending: Record<string, PendingOAuth>;
   sessions: Record<string, ControlSession>;
   channels: Record<string, RegisteredChannel>;
-  bot?: { user: TwitchUser; credentials: EncryptedValue; validatedAt: number };
+  bot?: { user: TwitchUser; credentials: EncryptedValue; validatedAt: number; validationRetryAt?: number };
   appToken?: { value: EncryptedValue; expiresAt: number };
   dedupe: Record<string, number>;
   inbox: Record<string, InboxEntry>;
@@ -129,7 +131,6 @@ export interface ControlState {
   commandCooldowns: Record<string, number>;
   pausedUntil: number;
   receipts: BotReceipt[];
-  nextValidationAt: number;
   usage?: PilotUsage;
 }
 export const DEFAULT_CHANNEL_LOGINS = ['komediruzecki7', 'lakeeko', 'yahwehwastaken'] as const;
@@ -153,5 +154,9 @@ export const CONTROL_LIMITS = {
   webhookMs: 10 * 60 * 1000,
   capabilitySeconds: 300,
   validationMs: 60 * 60 * 1000,
+  validationRetryMs: 5 * 60 * 1000,
+  validationsPerAlarm: 5,
+  /** A full registry may forget a channel that nobody used for this long. */
+  forgetChannelMs: 90 * 24 * 60 * 60 * 1000,
   bodyBytes: 64 * 1024,
 } as const;
