@@ -68,7 +68,7 @@ WebSockets remove repeated “anything changed?” requests. They do not make an
 | Operation | Current cadence/path | Cost implications |
 |---|---|---|
 | Initial viewer connection | Worker → Control admission → Room socket | One Worker request and two DO calls |
-| Incoming chat | Worker → Control webhook/dedupe → Room | One Worker request and normally two DO calls per delivery, plus storage |
+| Incoming chat | Worker → Control → Room | One Worker request and two DO calls per message. Control stores it only when the room can't take it |
 | Microphone lease renewal | Every 10 seconds while the microphone is enabled; one command POST returns the current Studio snapshot | One Worker request and two DO calls per renewal, plus a lease/receipt commit |
 | Speech progress | 2,048 samples at 16kHz: about 7.8125 metadata frames/second during capture | Incoming Room WS messages; raw audio stays local |
 | Final transcript | When Moonshine completes a line | Room validation and checkpoint; frequency depends on speech |
@@ -79,7 +79,7 @@ A lease renewal normally leaves the viewer and OBS projections unchanged. `Room.
 
 At 360 lease renewals/hour, each channel adds **360 Worker requests and 720 DO calls/hour**. Sixty microphone-enabled hours add 21,600 Worker requests and 43,200 DO calls per channel. The progress stream adds about 28,125 incoming WS frames/hour, equivalent to 1,406.25 DO request units under the published 20:1 billing ratio. Checkpoints, indexed dedupe, expiry cleanup and alarm operations add storage work; one chat event is not necessarily one billed row write.
 
-Idle ordinary chat has no Room checkpoint or receipt write. Control still authenticates and deduplicates webhook delivery until the idle subscription is stopped. Capacity checks use indexed counters rather than repeatedly counting receipt tables. Unsupported viewer frames are rejected before joining the mutation queue; state/reconnect budgets are separated by identity and role so one viewer cannot consume Studio's microphone budget.
+Ordinary chat outside a round writes nothing. Control still checks every delivery's signature and skips repeats until the idle subscription is stopped. Unsupported viewer frames are rejected before joining the mutation queue; state/reconnect budgets are separated by identity and role so one viewer cannot consume Studio's microphone budget.
 
 ## Your existing $5 Workers plan
 
@@ -119,9 +119,9 @@ Counted on 22 December 2026 from the real gateway, Control and Room code in the 
 
 | Action | Worker requests | DO requests | Rows written |
 |---|---:|---:|---:|
-| Chat message, no round running | 1 | 2 | 12 (all in Control) |
-| Chat message in a round, new player | 1 | 2 | 30 |
-| Chat message in a round, returning player | 1 | 2 | 22 |
+| Chat message, no round running | 1 | 2 | 0 |
+| Chat message in a round, new player | 1 | 2 | 18 |
+| Chat message in a round, returning player | 1 | 2 | 10 |
 | Viewer joins | 1 | 2 | 1 |
 | Microphone lease renewal | 1 | 2 | 5 |
 | Audio progress frame | 0 | 0.05 | 0.1 |
@@ -134,9 +134,9 @@ Full price of one live hour (chat on, microphone on, 18 rounds, Room awake throu
 
 | Chat | Rows written | Cost |
 |---|---:|---:|
-| 5 messages/minute, 8 players | 14,000 | $0.02 |
-| 40 messages/minute, 40 players | 58,000 | $0.07 |
-| 600 messages/minute, 100 players (the per-channel limits) | 675,000 | $0.70 |
+| 5 messages/minute, 8 players | 10,000 | $0.02 |
+| 40 messages/minute, 40 players | 29,000 | $0.04 |
+| 600 messages/minute, 100 players (the per-channel limits) | 243,000 | $0.27 |
 
 The shared Control object adds up to $4.20 a month when it never sleeps.
 
@@ -170,7 +170,7 @@ If all ten channels play in the same daily two-hour window, duration stays below
 
 That is below the 400,000 inclusion. Staggered sessions change the shared Control duration: ten non-overlapping two-hour sessions per day could keep Control active for 600 hours/month. With the same 600 total Room-hours, the deliberately conservative always-awake estimate becomes 552,960 GB-s, or $12.50 rounded duration overage. Actual eligible idle gaps can reduce that; these are duration scenarios, not measured bills. Holding all eleven objects awake 24/7 for 30 days instead would use 3,649,536 GB-s and add $50 in rounded duration overage. The pilot uses hibernation and disconnects idle chat after the configured Studio inactivity timeout (15 minutes by default); provider subscription deletion is retried until confirmed.
 
-At 3.6M chat events, the measured 12 rows for a message outside a round is 43M rows written, close to the 50M included, and messages in a round write about twice as much. Stable-ID Room storage removes unnecessary list shifting, and Control checkpoints write only changed SQLite records. The pilot's bounded data and existing card assets do not require a large database. A real invoice also depends on the account's remaining allowances.
+Chat outside a round writes nothing, and a message in a round writes about 10 rows. If all 3.6M messages above fell inside rounds, that would be 36M of the 50M rows included. Stable-ID Room storage removes unnecessary list shifting, and Control checkpoints write only changed SQLite records. The pilot's bounded data and existing card assets do not require a large database. A real invoice also depends on the account's remaining allowances.
 
 ## Baity: a speed limit, not a wallet
 
@@ -209,7 +209,7 @@ These are averages: ten simultaneous starts use ten slots immediately. A hypothe
 
 A single DO permits at most 32,768 hibernating sockets and has a documented soft limit around 1,000 requests/second. A 100,000-Extension audience therefore needs a separate fanout design and testing; outgoing-message pricing does not establish capacity. [Socket limit](https://developers.cloudflare.com/durable-objects/api/state/#acceptwebsocket), [DO request limit](https://developers.cloudflare.com/durable-objects/platform/limits/#how-much-work-can-a-single-durable-object-do)
 
-The 100-participant cap limits admitted round identities; the socket cap limits connections. Neither limits all HTTP ingress or ordinary Twitch chat. Control's 65,000-event dedupe bound covers the modeled 10 × 600 events/minute × 10 minutes plus some margin. It stores signed chat before Room filtering, so a much larger chat can exhaust it. Raising the optional room rate to 1,200/minute requires reviewing this shared bound too.
+The 100-participant cap limits admitted round identities; the socket cap limits connections. Neither limits all HTTP ingress or ordinary Twitch chat. Control drops a channel's ordinary chat past `EDGE_CHAT_EVENTS_PER_MINUTE` before it reaches the room; deletions, the streamer and moderators pass. It remembers the last 5,000 message ids in memory and stores only what a room could not take: at most 64 messages per channel and 1,024 in all, chat for 15 seconds and deletions for ten minutes.
 
 ## Evidence and remaining acceptance
 
