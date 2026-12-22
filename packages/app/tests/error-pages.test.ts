@@ -103,3 +103,18 @@ test('pilot admits only the exact non-scoring speech comparison route', () => {
   assert.equal(isKnownAppPath('/speech-lab/', true), true);
   assert.equal(isKnownAppPath('/speech-lab/extra', true), false);
 });
+
+test('a refusal that names its page gets that page, and an unknown name does not', async () => {
+  const page = async (kind: string) => {
+    const response = withErrorDocument(new Request('https://baited.invalid/auth/twitch/callback?code=private', { headers: { accept: 'text/html' } }),
+      new Response('{"error":"private"}', { status: 403, headers: { 'x-baited-error': kind } }));
+    assert.equal(response.status, 403); assert.equal(response.headers.get('x-baited-error'), null);
+    return response.text();
+  };
+  assert.match(await page('invite'), /This table is invite only/);
+  assert.match(await page('blocked'), /This channel is benched/);
+  assert.match(await page('full'), /Every seat is taken/);
+  assert.match(await page('cancelled'), /You folded early/);
+  for (const kind of ['invite', 'blocked', 'full', 'cancelled']) assert.doesNotMatch(await page(kind), /start a fresh connection|private/);
+  for (const kind of ['constructor', 'nothing', '']) assert.match(await page(kind), /start a fresh connection/);
+});

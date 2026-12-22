@@ -78,6 +78,10 @@ export class FixtureControl extends TwitchControl {
       await this.serial(async()=>{const template=Object.values(this.data.sessions)[0];for(let i=0;Object.keys(this.data.sessions).length<100;i++)this.data.sessions['fixture-session-'+i]={...template};await this.persist();});
       return Response.json({ok:true});
     }
+    if (url.pathname==='/__fixture/fill-pending') {
+      await this.serial(async()=>{for(let i=0;Object.keys(this.data.pending).length<1000;i++)this.data.pending['fixture-pending-'+i]={cookieHash:'x',kind:'broadcaster',expiresAt:Date.now()+600000};await this.persist();});
+      return Response.json({ok:true});
+    }
     if (url.pathname==='/__fixture/rows-reset') {this.rowsRead=0;this.nextInboxPruneAt=0;return Response.json({ok:true});}
     if (url.pathname==='/__fixture/inbox') {
       this.ctx.storage.sql.exec("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO twitch_inbox(id,expires_at,next_at,delivered) SELECT 'fixture-old-'||x,?,0,1 FROM n",Date.now()+600000);
@@ -284,6 +288,50 @@ test('wrong browser, identity scopes, account allowlist and channel limits fail 
   } finally { await f.mf.dispose(); }
 });
 
+test('open mode admits a channel that is not on the list', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'open' });
+  try {
+    const { callback, cookie } = await login(f, 'outsider');
+    assert.equal(callback.status, 302); assert.equal(callback.headers.get('location'), `${ORIGIN}/studio`);
+    assert.equal((await f.request('/api/edge/session', { headers: { cookie } })).status, 200);
+    assert.equal((await f.request('/__fixture/authorize', jsonPost({ channelId: '987', role: 'viewer' })).then((r) => r.json()) as any).allowed, true);
+    assert.equal((await f.request('/__fixture/authorize', jsonPost({ channelId: '456', role: 'viewer' })).then((r) => r.json()) as any).allowed, false, 'only channels that signed in are admitted');
+  } finally { await f.mf.dispose(); }
+});
+
+test('an invalid admission mode keeps every channel out', async () => {
+  const f = await fixture({ EDGE_ADMISSION: 'everyone' });
+  try { assert.equal((await f.request('/auth/twitch')).status, 503); } finally { await f.mf.dispose(); }
+});
+
+test('each sign-in refusal names its own page', async () => {
+  const f = await fixture({ EDGE_MAX_CHANNELS: '1' });
+  try {
+    const uninvited = (await login(f, 'outsider')).callback;
+    assert.equal(uninvited.status, 403); assert.equal(uninvited.headers.get('x-baited-error'), 'invite');
+    assert.equal((await login(f)).callback.status, 302);
+    const full = (await login(f, 'lakeeko')).callback;
+    assert.equal(full.status, 409); assert.equal(full.headers.get('x-baited-error'), 'full');
+    const start = await f.request('/auth/twitch'); const state = new URL(start.headers.get('location')!).searchParams.get('state');
+    const cancelled = await f.request(`/auth/twitch/callback?state=${state}&error=access_denied&error_description=The+user+denied+you+access`, { headers: { cookie: cookies(start) } });
+    assert.equal(cancelled.status, 400); assert.equal(cancelled.headers.get('x-baited-error'), 'cancelled');
+    assert.match(cancelled.headers.get('set-cookie')!, /Max-Age=0/);
+  } finally { await f.mf.dispose(); }
+});
+
+test('a sixth sign-in ends only that channel\'s oldest Studio session', async () => {
+  const f = await fixture();
+  try {
+    const status = async (cookie: string) => (await f.request('/api/edge/session', { headers: { cookie } })).status;
+    const other = (await login(f, 'lakeeko')).cookie; const mine: string[] = [];
+    for (let i = 0; i < 6; i++) mine.push((await login(f)).cookie);
+    assert.deepEqual(await Promise.all(mine.map(status)), [401, 200, 200, 200, 200, 200]);
+    assert.equal(await status(other), 200);
+    const ended = (await f.request('/__fixture/room/123').then((r) => r.json()) as any[]).filter((c) => c.body.type === 'disconnect');
+    assert.equal(ended.length, 1); assert.equal(ended[0].body.sessionIds.length, 1);
+  } finally { await f.mf.dispose(); }
+});
+
 test('overlay bootstrap requires its fragment capability and exact same-origin POST', async () => {
   const f = await fixture();
   try {
@@ -453,12 +501,13 @@ test('OAuth state capacity evicts oldest attempts and a legitimate sign-in still
   const f = await fixture();
   try {
     const oldest = await f.request('/auth/twitch');
-    for (let i = 0; i < 101; i++) assert.equal((await f.request('/auth/twitch')).status, 302);
+    for (let i = 0; i < 3; i++) assert.equal((await f.request('/auth/twitch')).status, 302);
+    await f.request('/__fixture/fill-pending');
     assert.equal((await login(f)).callback.status, 302);
     const location = new URL(oldest.headers.get('location')!);
     assert.equal((await f.request(`/auth/twitch/callback?state=${location.searchParams.get('state')}&code=komediruzecki7`, { headers: { cookie: cookies(oldest) } })).status, 403);
     const state = await f.request('/__fixture/state').then(r => r.json()) as any;
-    assert(Object.keys(state.pending).length <= 100);
+    assert(Object.keys(state.pending).length <= 1000);
   } finally { await f.mf.dispose(); }
 });
 

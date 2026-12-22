@@ -6,7 +6,8 @@ import { allowedLogins, cookieValue, decryptValue, encryptValue, maximumChannels
   randomToken, sameOrigin, sameText, secretBytes, sessionCookie, SESSION_COOKIE, sha256, signPilotCapability, studioIdleMilliseconds, verifyWebhook } from './control-auth.js';
 import { CONTROL_LIMITS, type ControlEnv, type ControlSession, type ControlState, type Credentials, type RegisteredChannel,
   type RoomAnnouncement, type TwitchChatEvent, type TwitchUser } from './control-types.js';
-import { pilotLimits } from './pilot-policy.js';
+import { admissionMode, pilotLimits } from './pilot-policy.js';
+import { errorKindHeader, type ErrorKind } from '../../app/shared/error-pages.js';
 import { operatorAuthorized } from './operator-auth.js';
 import { internalFetch } from './internal-fetch.js';
 import { oauthDiagnostic, OAuthProviderError, type OAuthPhase } from './oauth-diagnostics.js';
@@ -26,6 +27,9 @@ const readyState = (): ControlState => ({ version: 1, pending: {}, sessions: {},
 const json = (value: unknown, status = 200, extra: HeadersInit = {}) => new Response(JSON.stringify(value), { status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...extra } });
 const denied = () => json({ error: 'Access denied.' }, 403);
+/** A refusal whose page says what happened, instead of the general sign-in page. */
+const refused = (kind: ErrorKind, error: string, status: number, extra: Record<string, string> = {}) =>
+  json({ error, code: kind }, status, { ...extra, [errorKindHeader]: kind });
 const object = (v: unknown): Record<string, any> | null => v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, any> : null;
 const userShape = (v: unknown): TwitchUser | null => {
   const item = object(v);
@@ -130,11 +134,12 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   }
   private running(state = this.committed): boolean { return this.env.EDGE_PILOT_ENABLED === 'true' && state.operator?.enabled !== false; }
   private allowed(channel?: RegisteredChannel): channel is RegisteredChannel {
-    return this.running() && !!channel && channel.active && allowedLogins(this.env).has(channel.login);
+    return this.running() && !!channel && channel.active && !channel.blocked && this.admits(channel.login);
   }
+  private admits(login: string): boolean { return admissionMode(this.env) === 'open' || allowedLogins(this.env).has(login); }
   private configured(): boolean {
     try {
-      publicOrigin(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
+      publicOrigin(this.env); admissionMode(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
       secretBytes(this.env.EDGE_PILOT_SECRET_B64); secretBytes(this.env.EDGE_TOKEN_ENCRYPTION_KEY_B64);
       return this.env.EDGE_PILOT_ENABLED === 'true' && !!this.env.TWITCH_CLIENT_ID && !!this.env.TWITCH_CLIENT_SECRET &&
         !!this.env.TWITCH_EVENTSUB_SECRET && this.env.TWITCH_EVENTSUB_SECRET.length >= 32 && this.env.TWITCH_EVENTSUB_SECRET.length <= 100 &&
@@ -515,6 +520,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     // A bad cookie must not consume a valid state belonging to another browser.
     if (!pending || pending.expiresAt <= Date.now() || !sameText(pending.cookieHash, await sha256(cookie))) return denied();
     delete this.data.pending[stateKey]; await this.persist();
+    if (url.searchParams.get('error') === 'access_denied') return refused('cancelled', 'Twitch sign-in was closed before it was approved.', 400, clear);
     const code = url.searchParams.get('code');
     if (!code || code.length > 2048 || url.searchParams.has('error')) return json({ error: 'Twitch sign-in was not completed.' }, 400, clear);
     if (pending.kind === 'bot' && (!pending.initiatingSession || !this.data.sessions[pending.initiatingSession])) return denied();
@@ -534,11 +540,19 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       this.data.nextValidationAt ||= Date.now() + CONTROL_LIMITS.validationMs; await this.persist();
       return new Response(null, { status: 302, headers: { ...clear, location: `${publicOrigin(this.env)}/studio`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
     }
-    if (!allowedLogins(this.env).has(c.login) || c.id === this.env.EDGE_BOT_USER_ID) return json({ error: 'This channel is not on the pilot list yet.' }, 403, clear);
-    const existing = this.data.channels[c.id];
-    if (!this.allowed(existing) && Object.values(this.data.channels).filter((channel) => this.allowed(channel)).length >= maximumChannels(this.env)) return json({ error: 'The pilot channel limit has been reached.' }, 409, clear);
-    if (Object.keys(this.data.channels).length >= 100 && !existing) return json({ error: 'The pilot channel registry is full.' }, 409, clear);
-    if (Object.keys(this.data.sessions).length >= CONTROL_LIMITS.sessions) return json({ error: 'Too many active sessions. Sign out on another device first.' }, 429, clear);
+    if (c.id === this.env.EDGE_BOT_USER_ID) return json({ error: 'Sign in with your own channel, not the bot account.' }, 403, clear);
+    if (!this.admits(c.login)) return refused('invite', 'This channel is not on the pilot list yet.', 403, clear);
+    const existing = this.data.channels[c.id]; const open = admissionMode(this.env) === 'open';
+    if (existing?.blocked) return refused('blocked', 'Baited is switched off for this channel.', 403, clear);
+    if (!open && !this.allowed(existing) && Object.values(this.data.channels).filter((channel) => this.allowed(channel)).length >= maximumChannels(this.env))
+      return refused('full', 'The pilot channel limit has been reached.', 409, clear);
+    if (!existing && Object.keys(this.data.channels).length >= (open ? CONTROL_LIMITS.registeredOpen : CONTROL_LIMITS.registered))
+      return refused('full', 'The pilot channel registry is full.', 409, clear);
+    // Another sign-in replaces this channel's oldest one, so an account can only use up its own places.
+    const sessions = Object.entries(this.data.sessions);
+    const own = sessions.filter(([, session]) => session.channelId === c.id).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+    const ended = own.slice(0, Math.max(0, own.length - CONTROL_LIMITS.sessionsPerChannel + 1)).map(([id]) => id);
+    if (sessions.length - ended.length >= CONTROL_LIMITS.sessions) return refused('full', 'Too many people are signed in right now.', 429, clear);
     const overlayKey = existing ? undefined : randomToken();
     this.data.channels[c.id] = { id: c.id, login: c.login, name: c.name, generation: (existing?.generation ?? 0) + 1, botGeneration: existing?.botGeneration ?? 0, credentials: await this.seal(c, `channel:${c.id}`),
       overlayKey: existing?.overlayKey ?? await this.seal(overlayKey, `overlay:${c.id}`), overlayKeyHash: existing?.overlayKeyHash ?? await sha256(overlayKey!),
@@ -550,10 +564,12 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       deleteRetryAt: existing?.deleteRetryAt, deleteAttempts: existing?.deleteAttempts,
       subscriptionRetryAt: Date.now() + 1000, subscriptionAttempts: 0, active: true };
     const token = randomToken(); const sessionId = await sha256(token);
+    for (const id of ended) delete this.data.sessions[id];
     this.data.sessions[sessionId] = { channelId: c.id, csrf: randomToken(), expiresAt: Date.now() + CONTROL_LIMITS.sessionMs };
     this.data.nextValidationAt ||= Date.now() + CONTROL_LIMITS.validationMs; await this.persist();
     await this.roomControl(c.id, { type: 'connection', status: this.data.channels[c.id]!.subscriptionStatus === 'enabled' ? 'connected' : 'disconnected',
       detail: 'Connecting Twitch chat.', login: c.login }).catch(() => {});
+    if (ended.length) await this.roomControl(c.id, { type: 'disconnect', sessionIds: ended }).catch(() => {});
     const headers = new Headers({ location: `${publicOrigin(this.env)}/studio`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
     headers.append('set-cookie', oauthCookie('', 0)); headers.append('set-cookie', sessionCookie(token, CONTROL_LIMITS.sessionMs / 1000));
     return new Response(null, { status: 302, headers });
