@@ -578,6 +578,23 @@ test('the default pilot admits exactly 100 chat participants and durably ignores
   } finally { await mf.dispose(); }
 });
 
+test('a flooded chat still obeys the streamer and mods', {timeout:15_000}, async () => {
+  const {mf, stub} = await runtime({EDGE_CHAT_EVENTS_PER_MINUTE:'3'});
+  try {
+    const ws = await connectedStudio(mf), initial = await state(mf); assert.ok(ws);
+    const ready = await send(mf, {type:'settings',settings:{...initial.room!.settings,modCommands:true}}, initial.revision);
+    const mic = await send(mf, {type:'microphone',armed:true,leaseId:randomUUID()}, ready.revision);
+    await send(mf, {type:'start'}, mic.revision);
+    const say = (id:string, text:string, badges:string[] = []) => stub.chatFixture({eventId:id,channelId:'123',at:Date.now(),kind:'message',
+      messageId:id,userId:badges.length ? '777' : String(2000+Number(id.slice(6))),name:'viewer',text,badges});
+    for (let index=0;index<3;index++) assert.equal((await say(`flood-${index}`,'a clue for you')).body.reason,undefined);
+    assert.equal((await say('flood-3','one too many')).body.reason,'pilot_chat_rate');
+    assert.equal((await say('flood-4','!bait pause')).body.reason,'pilot_chat_rate','a viewer cannot pause, so this is ordinary chat');
+    await say('paused','!bait pause',['moderator']);
+    assert.equal((await stub.inspectFixture()).phase,'paused');
+  } finally { await mf.dispose(); }
+});
+
 test('configured participant and viewer socket caps are enforced while keeping Studio capacity available', {timeout:15_000}, async () => {
   const {mf, stub} = await runtime({EDGE_MAX_PARTICIPANTS:'2',EDGE_MAX_VIEWER_SOCKETS:'2'});
   try {

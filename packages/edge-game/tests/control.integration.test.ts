@@ -19,6 +19,12 @@ export class FixtureControl extends TwitchControl {
   rowsRead=0; holdValidation=false; releaseValidation=null; validationTask=null; conflict=false; dropped=false;
   holdProvider='';heldProvider='';releaseProvider=null;failCheckpoint=0;checkpointWrites=0;pageConflict=false;
   overlayStream=null;overlayTask=null;overlayBody='';
+  constructor(ctx,env) {
+    const written={cursors:[],alarms:0},exec=ctx.storage.sql.exec.bind(ctx.storage.sql),setAlarm=ctx.storage.setAlarm.bind(ctx.storage);
+    Object.defineProperty(ctx.storage.sql,'exec',{configurable:true,value:(...args)=>{const cursor=exec(...args);written.cursors.push(cursor);return cursor;}});
+    Object.defineProperty(ctx.storage,'setAlarm',{configurable:true,value:(...args)=>{written.alarms++;return setAlarm(...args);}});
+    super(ctx,env);this.written=written;
+  }
   writeCheckpointRow(key,value) {
     super.writeCheckpointRow(key,value);if(this.failCheckpoint && ++this.checkpointWrites===this.failCheckpoint)throw new Error('fixture-storage-failure');
   }
@@ -69,7 +75,12 @@ export class FixtureControl extends TwitchControl {
         await this.persist();
       });return Response.json({ok:true});
     }
-    if (url.pathname==='/__fixture/rows') return Response.json({rowsRead:this.rowsRead,counts:this.ctx.storage.sql.exec('SELECT * FROM inbox_counts').toArray()[0]});
+    if (url.pathname==='/__fixture/rows') return Response.json({rowsRead:this.rowsRead,rowsWritten:this.written.cursors.reduce((sum,cursor)=>sum+cursor.rowsWritten,0)+this.written.alarms,
+      counts:this.ctx.storage.sql.exec('SELECT COUNT(*) AS total,COALESCE(SUM(delivered=0),0) AS pending FROM twitch_inbox').toArray()[0]});
+    if (url.pathname==='/__fixture/fill-inbox') {
+      this.ctx.storage.sql.exec("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1024) INSERT INTO twitch_inbox(id,expires_at,next_at,payload) SELECT 'waiting-'||x,?,?,json_object('eventId','waiting-'||x,'channelId','789','kind','message') FROM n",Date.now()+600000,Date.now()+600000);
+      return Response.json({ok:true});
+    }
     if (url.pathname==='/__fixture/pending-eight') {
       for(let i=0;i<8;i++)this.ctx.storage.sql.exec('INSERT INTO twitch_inbox(id,expires_at,next_at,payload) VALUES(?,?,?,?)','queued-'+i,Date.now()+600000,Date.now(),JSON.stringify({eventId:'queued-'+i,channelId:'123',at:Date.now(),kind:'message',messageId:'queued-'+i,userId:'555',name:'viewer',text:'Queued clue',badges:[]}));
       return Response.json({ok:true});
@@ -87,7 +98,7 @@ export class FixtureControl extends TwitchControl {
       await this.serial(async()=>{for(let i=0;Object.keys(this.data.pending).length<1000;i++)this.data.pending['fixture-pending-'+i]={cookieHash:'x',kind:'broadcaster',expiresAt:Date.now()+600000};await this.persist();});
       return Response.json({ok:true});
     }
-    if (url.pathname==='/__fixture/rows-reset') {this.rowsRead=0;this.nextInboxPruneAt=0;return Response.json({ok:true});}
+    if (url.pathname==='/__fixture/rows-reset') {this.rowsRead=0;this.written.cursors=[];this.written.alarms=0;this.nextInboxPruneAt=0;return Response.json({ok:true});}
     if (url.pathname==='/__fixture/inbox') {
       this.ctx.storage.sql.exec("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO twitch_inbox(id,expires_at,next_at,delivered) SELECT 'fixture-old-'||x,?,0,1 FROM n",Date.now()+600000);
       this.rowsRead=0;this.nextInboxPruneAt=0;return Response.json({ok:true});
@@ -149,16 +160,18 @@ export class FixtureControl extends TwitchControl {
   }
 }
 export class FixtureRoom extends DurableObject {
-  failControl=false;holdPath='';releaseRoom=null;draftCurrent=true;
+  failControl=false;failChat=false;holdPath='';releaseRoom=null;draftCurrent=true;calls=[];
+  constructor(ctx,env) {super(ctx,env);ctx.blockConcurrencyWhile(async()=>{this.calls=await ctx.storage.get('calls')||[];});}
   async fetch(request) {
-    const url=new URL(request.url);const calls=await this.ctx.storage.get('calls')||[];
+    const url=new URL(request.url),calls=this.calls;
     if(url.pathname==='/__fixture/calls') return Response.json(calls);
-    if(url.pathname==='/__fixture/config') {this.failControl=url.searchParams.get('fail')==='true';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
+    if(url.pathname==='/__fixture/config') {this.failControl=url.searchParams.get('fail')==='true';this.failChat=url.searchParams.get('fail')==='chat';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
     if(url.pathname==='/__fixture/release') {this.releaseRoom?.();this.releaseRoom=null;return Response.json({ok:true});}
     if(url.pathname==='/__fixture/connection') return Response.json({connected:await this.ctx.storage.get('connected')||false});
     const body=await request.json();calls.push({path:url.pathname,body});await this.ctx.storage.put('calls',calls);
     if(this.holdPath===url.pathname){this.holdPath='';await new Promise(resolve=>{this.releaseRoom=resolve});}
     if(url.pathname==='/internal/control' && this.failControl)return new Response(null,{status:503});
+    if(url.pathname==='/internal/twitch-chat' && this.failChat)return new Response(null,{status:503});
     if(url.pathname==='/internal/voice-draft-current') return Response.json({current:this.draftCurrent});
     if(body.type==='connection' && body.connectionRevision>(await this.ctx.storage.get('connectionRevision')||0))
       await this.ctx.storage.put({connected:body.status==='connected',connectionRevision:body.connectionRevision});
@@ -574,23 +587,99 @@ test('OAuth state capacity evicts oldest attempts and a legitimate sign-in still
   } finally { await f.mf.dispose(); }
 });
 
-test('webhook inbox reads stay bounded with 10000 receipts and counters survive cleanup', async (t) => {
+/** One signed chat notification for a channel, as Twitch sends it. */
+function chatFrom(channelId: string, id: string, change: Record<string, unknown> = {}, type = 'channel.chat.message', at = new Date()) {
+  const body = event(id, type);
+  body.subscription.id = `sub-${channelId}-${type}`; body.subscription.condition = { broadcaster_user_id: channelId, user_id: channelId };
+  Object.assign(body.event, { broadcaster_user_id: channelId }, change);
+  return webhook(body, id, 'notification', at.toISOString());
+}
+const roomEvents = async (f: Awaited<ReturnType<typeof fixture>>, channelId = '123') =>
+  (await f.request(`/__fixture/room/${channelId}`).then((r) => r.json()) as any[]).filter((c) => c.path === '/internal/twitch-chat').map((c) => c.body.eventId as string);
+const inbox = async (f: Awaited<ReturnType<typeof fixture>>) => await f.request('/__fixture/rows').then((r) => r.json()) as { rowsRead: number; rowsWritten: number; counts: { total: number; pending: number } };
+
+test('chat that reaches its room writes nothing in Control, and a repeat goes no further', async () => {
   const f = await fixture();
   try {
-    await login(f); await f.request('/__fixture/flush'); await f.request('/__fixture/rows-reset');
-    assert.equal((await f.request('/api/twitch/eventsub', webhook(event('before'), 'before'))).status, 204);
-    const small = await f.request('/__fixture/rows').then(r => r.json()) as any;
-    assert.equal(small.counts.total, 1); assert.equal(small.counts.pending, 0);
-    await f.request('/__fixture/inbox');
-    assert.equal((await f.request('/api/twitch/eventsub', webhook(event('after'), 'after'))).status, 204);
-    const large = await f.request('/__fixture/rows').then(r => r.json()) as any;
-    assert.equal(large.counts.total, 10002); assert.equal(large.counts.pending, 0);
-    assert(large.rowsRead < 100, `10000-row inbox used ${large.rowsRead} SQLite rows read`);
-    assert(large.rowsRead <= small.rowsRead + 20, `rows read grew from ${small.rowsRead} to ${large.rowsRead}`);
-    t.diagnostic(`Measured SQLite rows read: ${small.rowsRead} with an empty inbox; ${large.rowsRead} with 10001 existing receipts.`);
-    await f.request('/__fixture/expire-inbox');
-    const empty = await f.request('/__fixture/rows').then(r => r.json()) as any;
-    assert.equal(empty.counts.total, 0); assert.equal(empty.counts.pending, 0);
+    await login(f); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    await f.request('/__fixture/rows-reset');
+    for (let i = 0; i < 20; i++) assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', `chat-${i}`))).status, 204);
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'chat-7'))).status, 204);
+    const after = await inbox(f); assert.equal(after.rowsWritten, 0); assert.equal(after.counts.total, 0);
+    assert.equal((await roomEvents(f)).length, 20);
+  } finally { await f.mf.dispose(); }
+});
+
+test('a room that is down gets its message later, once, however often Twitch repeats it', async () => {
+  const f = await fixture();
+  try {
+    await login(f); await f.request('/__fixture/flush');
+    const down = chatFrom('123', 'evt-down', { message: { text: 'fixture-retry' } });
+    assert.equal((await f.request('/api/twitch/eventsub', down)).status, 204);
+    assert.equal((await inbox(f)).counts.pending, 1);
+    assert.equal((await f.request('/api/twitch/eventsub', down)).status, 204);
+    assert.equal((await roomEvents(f)).length, 1, 'a repeat waits for the stored copy');
+    await f.request('/__fixture/flush');
+    assert.equal((await f.request('/api/twitch/eventsub', down)).status, 204);
+    assert.deepEqual(await roomEvents(f), ['evt-down', 'evt-down']); assert.equal((await inbox(f)).counts.total, 0);
+    await f.request('/__fixture/room-config/123?hold=/internal/twitch-chat');
+    const slow = chatFrom('123', 'evt-slow'); const both = Promise.all([f.request('/api/twitch/eventsub', slow), f.request('/api/twitch/eventsub', slow)]);
+    await new Promise((resolve) => setTimeout(resolve, 100)); await f.request('/__fixture/room-release/123');
+    assert.deepEqual((await both).map((r) => r.status), [204, 204]);
+    assert.equal((await roomEvents(f)).filter((id) => id === 'evt-slow').length, 1, 'a repeat joins the delivery that is still running');
+  } finally { await f.request('/__fixture/room-release/123').catch(() => {}); await f.mf.dispose(); }
+});
+
+test('one broken room keeps a short waiting list, and deletions outlast the chat in it', async () => {
+  const f = await fixture();
+  try {
+    await login(f); await login(f, 'lakeeko'); for (let i = 0; i < 8; i++) await f.request('/__fixture/flush');
+    await f.request('/__fixture/inbox'); // 10,000 receipts from before the update
+    await f.request('/__fixture/room-config/123?fail=chat');
+    for (let i = 0; i < 90; i += 30) await Promise.all(Array.from({ length: 30 }, (_, n) => f.request('/api/twitch/eventsub', chatFrom('123', `lost-${i + n}`))));
+    assert.equal((await inbox(f)).counts.pending, 64);
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'deleted', {}, 'channel.chat.message_delete'))).status, 204);
+    assert.equal((await inbox(f)).counts.pending, 65, 'a deletion is kept although the list is full');
+    await f.request('/__fixture/rows-reset');
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'one-more'))).status, 204);
+    const looked = (await inbox(f)).rowsRead; assert.ok(looked < 200, `a failed delivery read ${looked} rows beside 10,000 old receipts`);
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('456', 'elsewhere'))).status, 204);
+    assert.deepEqual(await roomEvents(f, '456'), ['elsewhere']);
+    await f.request('/__fixture/room-config/123'); await f.request(`/__fixture/clock?at=${Date.now() + 16_000}`);
+    const before = (await roomEvents(f)).length; await f.request('/__fixture/flush');
+    assert.deepEqual((await roomEvents(f)).slice(before), ['deleted'], 'the game no longer accepts the chat, so it is gone');
+    assert.equal((await inbox(f)).counts.pending, 0);
+    await f.request('/__fixture/expire-inbox'); assert.equal((await inbox(f)).counts.total, 0);
+  } finally { await f.mf.dispose(); }
+});
+
+test('a full waiting list drops chat and asks Twitch to repeat a deletion', async () => {
+  const f = await fixture();
+  try {
+    await login(f); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    await f.request('/__fixture/fill-inbox'); await f.request('/__fixture/room-config/123?fail=chat');
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'dropped'))).status, 204);
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'repeat-me', {}, 'channel.chat.message_delete'))).status, 503);
+    assert.equal((await inbox(f)).counts.pending, 1024);
+    await f.request('/__fixture/room-config/123');
+    assert.equal((await f.request('/api/twitch/eventsub', chatFrom('123', 'repeat-me', {}, 'channel.chat.message_delete'))).status, 204);
+    assert.deepEqual(await roomEvents(f), ['dropped', 'repeat-me', 'repeat-me']);
+  } finally { await f.mf.dispose(); }
+});
+
+test('chat past the minute limit stops before the room; deletions, the streamer and mods still pass', async () => {
+  const f = await fixture({ EDGE_CHAT_EVENTS_PER_MINUTE: '5' });
+  try {
+    await login(f); await login(f, 'lakeeko'); for (let i = 0; i < 8; i++) await f.request('/__fixture/flush');
+    const minute = Math.ceil(Date.now() / 60_000) * 60_000 + 1000; await f.request(`/__fixture/clock?at=${minute}`);
+    const send = async (channelId: string, id: string, change = {}, type?: string, at = minute) => assert.equal((await f.request('/api/twitch/eventsub', chatFrom(channelId, id, change, type, new Date(at)))).status, 204);
+    for (let i = 0; i < 8; i++) await send('123', `busy-${i}`);
+    await send('123', 'by-mod', { badges: [{ set_id: 'moderator' }] }); await send('123', 'by-streamer', { chatter_user_id: '123' });
+    await send('123', 'cleared', {}, 'channel.chat.clear_user_messages'); await send('456', 'other-channel');
+    assert.deepEqual(await roomEvents(f), ['busy-0', 'busy-1', 'busy-2', 'busy-3', 'busy-4', 'by-mod', 'by-streamer', 'cleared']);
+    assert.deepEqual(await roomEvents(f, '456'), ['other-channel']);
+    await f.request(`/__fixture/clock?at=${minute + 60_000}`); await send('123', 'next-minute', {}, undefined, minute + 60_000);
+    assert.equal((await roomEvents(f)).at(-1), 'next-minute');
   } finally { await f.mf.dispose(); }
 });
 
