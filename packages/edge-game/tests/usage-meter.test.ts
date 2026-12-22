@@ -27,3 +27,9 @@ test('nothing live leaves the stored value alone, and a clock step back never su
   assert.equal(meterUsage(idle, 0, at('2027-01-11T10:00:00Z')), idle);
   assert.equal(meterUsage({ ...idle, live: 3 }, 3, at('2027-01-10T09:00:00Z'))!.ms, HOUR);
 });
+
+test('the same number of live channels keeps the stored value, so a save writes nothing for it', () => {
+  const start = at('2027-01-10T10:00:00Z'); const live = meterUsage(undefined, 2, start)!;
+  assert.equal(meterUsage(live, 2, start + HOUR), live);
+  assert.equal(meterUsage(live, 0, start + 2 * HOUR)!.ms, 4 * HOUR);
+});

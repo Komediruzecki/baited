@@ -52,7 +52,7 @@ Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it 
 - **Hours.** Control adds up connected time across all channels. At the limit new games wait for the next month and running games finish, so a month can end a few hours over.
 - **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once.
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
-- **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room.
+- **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
 
 These limits bound admitted work, not the number of requests strangers can send to a public hostname. The gateway rate limiter is an additional abuse guard, not a guaranteed invoice ceiling. Twitch video viewers and Baited participants are different populations.
