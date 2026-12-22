@@ -10,7 +10,7 @@ import { admissionMode, pilotLimits } from './pilot-policy.js';
 import { errorKindHeader, type ErrorKind } from '../../app/shared/error-pages.js';
 import { chatHoldText, type ChatHold } from '../../app/shared/chat-hold.js';
 import { meterUsage } from './usage-meter.js';
-import { operatorAuthorized } from './operator-auth.js';
+import { OPERATOR_PATHS, operatorAuthorized } from './operator-auth.js';
 import { internalFetch } from './internal-fetch.js';
 import { oauthDiagnostic, OAuthProviderError, type OAuthPhase } from './oauth-diagnostics.js';
 import { voiceDraftText, voiceDraftWord, VOICE_DRAFT_TTL, type VoiceDraftRef } from '../../app/server/voice-draft.js';
@@ -23,6 +23,8 @@ const WEBHOOK = '/api/twitch/eventsub';
 const BROADCASTER_SCOPES = ['user:read:chat', 'user:bot', 'channel:bot'];
 const BOT_SCOPES = ['user:write:chat', 'user:bot'];
 const MODERATION_TYPES = ['channel.chat.message_delete', 'channel.chat.clear_user_messages'];
+/** The Report Viewer accepts at most 100 channels in one status. */
+const OPERATOR_LISTED = 100;
 const CONTROL_MAPS = ['pending', 'sessions', 'channels', 'dedupe', 'inbox', 'channelSentAt', 'channelSentWindow', 'commandCooldowns'] as const;
 const readyState = (): ControlState => ({ version: 1, pending: {}, sessions: {}, channels: {}, dedupe: {}, inbox: {}, queue: [],
   sentAt: [], channelSentAt: {}, commandCooldowns: {}, pausedUntil: 0, receipts: [], nextValidationAt: 0 });
@@ -38,6 +40,9 @@ const userShape = (v: unknown): TwitchUser | null => {
   return item && ID.test(item.id ?? '') && typeof item.login === 'string' && /^[a-z0-9_]{1,25}$/.test(item.login) &&
     typeof item.display_name === 'string' && item.display_name.length <= 100 ? { id: item.id, login: item.login, name: item.display_name } : null;
 };
+/** Twitch frees a login when a channel renames, so an old record can still carry it. The latest Studio use wins. */
+const registeredAs = (channels: Record<string, RegisteredChannel>, login: string): RegisteredChannel | undefined =>
+  Object.values(channels).filter((channel) => channel.login === login).sort((a, b) => (b.lastStudioAt ?? 0) - (a.lastStudioAt ?? 0))[0];
 export async function boundedControlBody(request: Request): Promise<string> {
   if (Number(request.headers.get('content-length') ?? 0) > CONTROL_LIMITS.bodyBytes) throw new Error('body_too_large');
   if (!request.body) return '';
@@ -266,7 +271,10 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     await this.ready;
     const state = structuredClone(this.committed), op = state.operator;
     const limits = pilotLimits(this.env);
-    const channels = await Promise.all(Object.values(state.channels).map(async c => {
+    const everyone = Object.values(state.channels), chatOn = (c: RegisteredChannel) => this.running(state) && c.chatWanted!==false && c.subscriptionStatus==='enabled';
+    // Each listed channel costs a Room request, so an open pilot lists the live and most recently used ones.
+    const listed = [...everyone].sort((a,b)=>Number(chatOn(b))-Number(chatOn(a)) || (b.lastStudioAt??0)-(a.lastStudioAt??0)).slice(0,OPERATOR_LISTED);
+    const channels = await Promise.all(listed.map(async c => {
       let room: Record<string, unknown> = {available:false}, cardArt: Record<string, unknown> | null = null;
       try {
         const response = await internalFetch(this.roomStub(c.id),new Request('https://room.internal/internal/operator-status',{
@@ -281,16 +289,18 @@ export class TwitchControl extends DurableObject<ControlEnv> {
             cardArt={images:art.images,bytes:art.bytes,uploads:art.uploads};
         }
       } catch { /* Failed rooms remain visible as unavailable. */ }
-      return {login:c.login,chatConnected:this.running(state) && c.chatWanted!==false && c.subscriptionStatus==='enabled',
+      return {login:c.login,blocked:!!c.blocked,chatConnected:chatOn(c),
         subscriptionStatus:c.subscriptionStatus,pendingDeletion:c.pendingDeletion?.length??0,room,cardArt};
     }));
-    const pendingSubscriptions=channels.reduce((sum,c)=>sum+c.pendingDeletion,0);
+    const pendingSubscriptions=everyone.reduce((sum,c)=>sum+(c.pendingDeletion?.length??0),0);
     const stopping=!!op?.pendingRooms.length || (!this.running(state) && (pendingSubscriptions>0 || this.providerTasks.size>0));
     return json({service:'baited-edge-pilot',enabled:this.running(state),configured:this.configured(),revision:op?.revision??0,
       status:stopping?'stopping':this.running(state)?'running':'stopped',updatedAt:op?.updatedAt??null,channels,
-      stats:{registeredChannels:channels.length,connectedChats:channels.filter(c=>c.chatConnected).length,pendingSubscriptions,
+      admission:admissionMode(this.env),
+      stats:{registeredChannels:everyone.length,connectedChats:everyone.filter(chatOn).length,liveChannels:this.livePlaces(),blockedChannels:everyone.filter(c=>c.blocked).length,
+        monthHours:Math.round((meterUsage(state.usage,0,Date.now())?.ms??0)/360_000)/10,pendingSubscriptions,
         queuedAnnouncements:state.queue.length,activeSessions:Object.values(state.sessions).filter(s=>s.expiresAt>Date.now()).length},
-      limits:{streamers:limits.channels,participantsPerChannel:limits.participants,viewerSocketsPerChannel:limits.viewerSockets}});
+      limits:{streamers:limits.channels,liveChannels:limits.liveChannels,monthlyHours:limits.monthlyHours,participantsPerChannel:limits.participants,viewerSocketsPerChannel:limits.viewerSockets}});
   }
   private async operator(request: Request): Promise<Response> {
     if (!operatorAuthorized(request,this.env)) return json({error:'Operator access denied.',code:'operator_auth'},401);
@@ -300,6 +310,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if(request.headers.get('content-type')?.split(';')[0]!=='application/json') return json({error:'Use JSON.',code:'invalid_request'},415);
     const input=object(JSON.parse(await boundedControlBody(request)));
     if(path==='/api/operator/card-art') return this.operatorArt(input);
+    if(path==='/api/operator/channel') return this.operatorChannel(input);
     if(!input || Object.keys(input).some(k=>!['enabled','expectedRevision','reason'].includes(k)) || typeof input.enabled!=='boolean' ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision<0 || typeof input.reason!=='string' ||
       !input.reason.trim() || input.reason.length>200 || /[\x00-\x1f\x7f]/.test(input.reason)) return json({error:'Invalid operator request.',code:'invalid_request'},400);
@@ -324,6 +335,20 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     await this.syncOperatorRooms(true);
     return this.operatorStatus();
   }
+  /** Block a channel or lift its block. The block belongs to the Twitch id; the login only finds it. */
+  private async operatorChannel(input: Record<string, any> | null): Promise<Response> {
+    const login=typeof input?.login==='string'?input.login.trim().toLowerCase():'';
+    if(!input || Object.keys(input).some(k=>!['login','action','reason'].includes(k)) || !/^[a-z0-9_]{1,25}$/.test(login) || !['block','unblock'].includes(input.action) ||
+      typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>200 || /[\x00-\x1f\x7f]/.test(input.reason))
+      return json({error:'Invalid operator request.',code:'invalid_request'},400);
+    return this.serial(async()=>{
+      const channel=registeredAs(this.data.channels,login);
+      if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
+      if(input.action==='block') {channel.blocked={at:Date.now(),reason:input.reason.trim()};await this.revokeChannel(channel);}
+      else {delete channel.blocked;await this.persist();}
+      return json({login:channel.login,blocked:!!channel.blocked});
+    });
+  }
   /** Purge a channel's card images (and optionally its packs) and refuse its uploads, or allow uploads again. */
   private async operatorArt(input: Record<string, any> | null): Promise<Response> {
     const login=typeof input?.login==='string'?input.login.trim().toLowerCase():'';
@@ -332,7 +357,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>200 || /[\x00-\x1f\x7f]/.test(input.reason))
       return json({error:'Invalid operator request.',code:'invalid_request'},400);
     await this.ready;
-    const channel=Object.values(this.committed.channels).find(c=>c.login===login);
+    const channel=registeredAs(this.committed.channels,login);
     if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
     let result: Record<string, any> | null = null;
     try {
@@ -375,7 +400,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     try {
       const url = new URL(request.url);
       if(request.url==='https://control.internal/internal/operator-health' && request.method==='GET') {await this.ready;return json({enabled:this.running()});}
-      if (url.pathname === '/api/operator/status' || url.pathname === '/api/operator/pilot' || url.pathname === '/api/operator/card-art') return await this.operator(request);
+      if (OPERATOR_PATHS.includes(url.pathname)) return await this.operator(request);
       await this.ready;
       if (!this.running() && url.origin !== 'https://control.internal' && url.pathname !== WEBHOOK) return json({error:'The pilot is stopped. Try again when the test reopens.',code:'pilot_stopped'},503);
       if (url.pathname === CALLBACK && request.method === 'GET') return await this.callback(request, url);

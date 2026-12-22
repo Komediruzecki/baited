@@ -1,6 +1,8 @@
 import { sameText } from './control-auth.js';
 import type { ControlEnv } from './control-types.js';
 
+export const OPERATOR_PATHS: readonly string[] = ['/api/operator/status', '/api/operator/pilot', '/api/operator/card-art', '/api/operator/channel'];
+
 /** Dedicated server-to-server credential. Browsers never receive this key. */
 export function operatorAuthorized(request: Request, env: ControlEnv): boolean {
   const key = env.EDGE_OPERATOR_KEY;
