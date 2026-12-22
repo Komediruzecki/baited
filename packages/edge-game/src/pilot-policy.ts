@@ -6,6 +6,12 @@ export interface PilotEnv {
   EDGE_MAX_VIEWER_SOCKETS?: string;
   EDGE_CHAT_EVENTS_PER_MINUTE?: string;
   EDGE_CHANNEL_LOGIN_ALLOWLIST?: string;
+  /** `allowlist` (default) admits only listed logins; `open` admits any channel and keeps the list as reserved places. */
+  EDGE_ADMISSION?: string;
+  /** Channels with Twitch chat connected at the same time. Defaults to the channel limit. */
+  EDGE_MAX_LIVE_CHANNELS?: string;
+  /** Connected hours per calendar month (UTC) before new games wait for the next month. 0 is no limit. */
+  EDGE_MONTHLY_STREAM_HOURS?: string;
   EDGE_PUBLIC_ORIGIN?: string;
   EDGE_PILOT_SECRET_B64?: string;
 }
@@ -14,9 +20,18 @@ function setting(value: string | undefined, fallback: number, max: number): numb
   if (!/^[1-9]\d*$/.test(value) || Number(value) > max) throw new Error('Invalid pilot limit.');
   return Number(value);
 }
+export type AdmissionMode = 'allowlist' | 'open';
+export function admissionMode(env: PilotEnv): AdmissionMode {
+  const value = env.EDGE_ADMISSION || 'allowlist';
+  if (value !== 'allowlist' && value !== 'open') throw new Error('Invalid pilot admission.');
+  return value;
+}
 export function pilotLimits(env: PilotEnv) {
+  const channels = setting(env.EDGE_MAX_CHANNELS, 3, 10);
   return {
-    channels: setting(env.EDGE_MAX_CHANNELS, 3, 10),
+    channels,
+    liveChannels: setting(env.EDGE_MAX_LIVE_CHANNELS, channels, 50),
+    monthlyHours: env.EDGE_MONTHLY_STREAM_HOURS === '0' ? 0 : setting(env.EDGE_MONTHLY_STREAM_HOURS, 0, 100_000),
     participants: setting(env.EDGE_MAX_PARTICIPANTS, 100, 100),
     viewerSockets: setting(env.EDGE_MAX_VIEWER_SOCKETS, 100, 200),
     chatPerMinute: setting(env.EDGE_CHAT_EVENTS_PER_MINUTE, 600, 1200),
@@ -30,6 +45,7 @@ export function pilotLimits(env: PilotEnv) {
 export const INITIAL_CHANNEL_LOGINS = ['komediruzecki7', 'lakeeko', 'yahwehwastaken'] as const;
 export function pilotLogins(env: PilotEnv): string[] {
   const values = (env.EDGE_CHANNEL_LOGIN_ALLOWLIST ?? INITIAL_CHANNEL_LOGINS.join(',')).split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  if (values.length > pilotLimits(env).channels || new Set(values).size !== values.length || values.some(v => !/^[a-z0-9_]{1,25}$/.test(v))) throw new Error('Invalid channel allowlist.');
+  const limits = pilotLimits(env);
+  if (values.length > (admissionMode(env) === 'open' ? limits.liveChannels : limits.channels) || new Set(values).size !== values.length || values.some(v => !/^[a-z0-9_]{1,25}$/.test(v))) throw new Error('Invalid channel allowlist.');
   return values;
 }

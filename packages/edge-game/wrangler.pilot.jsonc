@@ -31,6 +31,7 @@
     "EDGE_PUBLIC_ORIGIN": "https://pilot-baited.maff.app",
     "EDGE_ALLOWED_HOSTS": "pilot-baited.maff.app",
     "EDGE_ALLOWED_ORIGINS": "https://pilot-baited.maff.app,https://54ysfu9jbragbdbvown2n8zrrli0g0.ext-twitch.tv",
+    "EDGE_ADMISSION": "allowlist",
     "EDGE_CHANNEL_LOGIN_ALLOWLIST": "komediruzecki7,lakeeko,yahwehwastaken",
     "EDGE_MAX_CHANNELS": "3",
     "EDGE_STUDIO_IDLE_MINUTES": "15",

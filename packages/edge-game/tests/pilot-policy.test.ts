@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { admissionMode, pilotLimits, pilotLogins } from '../src/pilot-policy.js';
+
+const logins = (count: number) => Array.from({ length: count }, (_, i) => `reserved_${i}`).join(',');
+
+test('settings default to the invited pilot with no extra limits', () => {
+  assert.equal(admissionMode({}), 'allowlist');
+  assert.equal(admissionMode({ EDGE_ADMISSION: '' }), 'allowlist');
+  assert.equal(pilotLimits({}).channels, 3);
+  assert.equal(pilotLimits({}).liveChannels, 3);
+  assert.equal(pilotLimits({ EDGE_MAX_CHANNELS: '7' }).liveChannels, 7);
+  assert.equal(pilotLimits({}).monthlyHours, 0);
+  assert.equal(pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: '0' }).monthlyHours, 0);
+  assert.equal(pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: '290' }).monthlyHours, 290);
+});
+
+test('invalid admission settings fail closed', () => {
+  assert.throws(() => admissionMode({ EDGE_ADMISSION: 'public' }), /Invalid pilot admission/);
+  for (const value of ['0', '51', '2.5', '-1', 'all']) assert.throws(() => pilotLimits({ EDGE_MAX_LIVE_CHANNELS: value }), /Invalid pilot limit/, value);
+  for (const value of ['1.5', '-1', '100001', 'none']) assert.throws(() => pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: value }), /Invalid pilot limit/, value);
+});
+
+test('open mode keeps the channel list as reserved places within the live limit', () => {
+  const open = { EDGE_ADMISSION: 'open', EDGE_MAX_LIVE_CHANNELS: '25' };
+  assert.equal(pilotLogins({ ...open, EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(12) }).length, 12);
+  assert.throws(() => pilotLogins({ ...open, EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(26) }), /Invalid channel allowlist/);
+  // The invited pilot still refuses a list longer than its channel limit.
+  assert.throws(() => pilotLogins({ EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(4) }), /Invalid channel allowlist/);
+});
