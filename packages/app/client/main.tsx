@@ -64,6 +64,7 @@ import { StudioPixelField } from './StudioPixelField';
 import { AppErrorBoundary, ErrorScreen, PartBoundary } from './ErrorScreen';
 import { installStaleBuildReload, sessionStore, setUnsavedWork } from './stale-build';
 import { isKnownAppPath, sessionErrorKind, type ErrorKind } from '../shared/error-pages.js';
+import { chatHoldText } from '../shared/chat-hold';
 import { useSmoothScroll } from './smooth-scroll';
 import 'lenis/dist/lenis.css';
 import './style.css';
@@ -947,7 +948,7 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
                       )}
                     </div>
                     <BaityChaosRule game={g} />
-                    {!active && !paused && !pendingCatch && !readyToBegin && <p className="start-reason" role="status">{studio.deck?.problem ? 'Choose a playable deck before starting the next round.' : modelLoading ? 'Waiting for the speech model.' : 'Connect chat and turn on your microphone to start.'}</p>}
+                    {!active && !paused && !pendingCatch && !readyToBegin && <p className="start-reason" role="status">{studio.deck?.problem ? 'Choose a playable deck before starting the next round.' : modelLoading ? 'Waiting for the speech model.' : studio.chatHold ? chatHoldText[studio.chatHold] : 'Connect chat and turn on your microphone to start.'}</p>}
                   </div>
                   <div
                     className={cx(
@@ -1961,7 +1962,7 @@ function Setup({
               <p className="muted">
                 {game.mode === 'demo'
                   ? 'This session uses simulated chat. Set up Twitch from the demo banner to use your channel.'
-                  : `${connected ? 'Reading chat from' : 'Channel:'} @${game.channel}. ${game.connection.detail}.`}
+                  : `${connected ? 'Reading chat from' : 'Channel:'} @${game.channel}. ${studio.chatHold ? chatHoldText[studio.chatHold] : `${game.connection.detail}.`}`}
               </p>
               <p className="setup-commands">
                 <ChatCommand>!bait</ChatCommand> joins the round.{' '}

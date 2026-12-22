@@ -1,3 +1,4 @@
+import type { ChatHold } from './chat-hold.js';
 import type { SelectedDeck } from './card-library.js';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type SpeechProvider = 'moonshine' | 'deepgram';
@@ -155,6 +156,8 @@ export interface Studio {
   speechProvider: SpeechProvider;
   awardBoard: AwardBoard | null;
   chatBot: ChatBotStatus;
+  /** Set only while chat is off because it has to wait. */
+  chatHold?: ChatHold;
 }
 export interface SessionInfo {
   authenticated: boolean;

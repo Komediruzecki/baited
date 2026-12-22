@@ -8,6 +8,8 @@ import { CONTROL_LIMITS, type ControlEnv, type ControlSession, type ControlState
   type RoomAnnouncement, type TwitchChatEvent, type TwitchUser } from './control-types.js';
 import { admissionMode, pilotLimits } from './pilot-policy.js';
 import { errorKindHeader, type ErrorKind } from '../../app/shared/error-pages.js';
+import { chatHoldText, type ChatHold } from '../../app/shared/chat-hold.js';
+import { meterUsage } from './usage-meter.js';
 import { operatorAuthorized } from './operator-auth.js';
 import { internalFetch } from './internal-fetch.js';
 import { oauthDiagnostic, OAuthProviderError, type OAuthPhase } from './oauth-diagnostics.js';
@@ -137,9 +139,20 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     return this.running() && !!channel && channel.active && !channel.blocked && this.admits(channel.login);
   }
   private admits(login: string): boolean { return admissionMode(this.env) === 'open' || allowedLogins(this.env).has(login); }
+  /** Channels with chat on or connecting. Each one holds a live place. */
+  private livePlaces(except?: string): number {
+    return Object.values(this.data.channels).filter((channel) => channel.id !== except && this.allowed(channel) && channel.chatWanted !== false).length;
+  }
+  /** Why this channel can't take a live place now. Listed logins always can; callers skip a channel that already has one. */
+  private holdFor(channel: TwitchUser): ChatHold | null {
+    if (allowedLogins(this.env).has(channel.login)) return null;
+    const { liveChannels, monthlyHours } = pilotLimits(this.env);
+    if (monthlyHours && (meterUsage(this.data.usage, 0, Date.now())?.ms ?? 0) >= monthlyHours * 3_600_000) return 'month';
+    return this.livePlaces(channel.id) >= liveChannels ? 'full' : null;
+  }
   private configured(): boolean {
     try {
-      publicOrigin(this.env); admissionMode(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
+      publicOrigin(this.env); admissionMode(this.env); pilotLimits(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
       secretBytes(this.env.EDGE_PILOT_SECRET_B64); secretBytes(this.env.EDGE_TOKEN_ENCRYPTION_KEY_B64);
       return this.env.EDGE_PILOT_ENABLED === 'true' && !!this.env.TWITCH_CLIENT_ID && !!this.env.TWITCH_CLIENT_SECRET &&
         !!this.env.TWITCH_EVENTSUB_SECRET && this.env.TWITCH_EVENTSUB_SECRET.length >= 32 && this.env.TWITCH_EVENTSUB_SECRET.length <= 100 &&
@@ -171,6 +184,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
           (!previous?.connectionRevision || previous.connectionConnected !== connected ? 1 : 0);
         channel.connectionConnected = connected;
       }
+      this.data.usage = meterUsage(this.data.usage, Object.values(this.data.channels).filter((channel) => channel.connectionConnected).length, Date.now());
       const base = { ...this.data }; const next = new Map<string, string>();
       for (const field of CONTROL_MAPS) {
         for (const [id, value] of Object.entries(this.data[field] ?? {})) next.set(JSON.stringify([field, id]), JSON.stringify(value));
@@ -447,6 +461,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       session.channel.lastStudioAt = Date.now(); await this.persist();
       const key = await decryptValue<string>(session.channel.overlayKey, this.env.EDGE_TOKEN_ENCRYPTION_KEY_B64, `overlay:${session.channel.id}`);
       return json({ channelId: session.channel.id, ...(await signPilotCapability(this.env, { channelId: session.channel.id, role: 'studio', sessionId: session.id })),
+        ...(session.channel.hold && session.channel.chatWanted === false ? { hold: session.channel.hold } : {}),
         csrf: session.value.csrf, user: { id: session.channel.id, login: session.channel.login, name: session.channel.name }, bot: this.botStatus(session.channel),
         overlayUrl: `${publicOrigin(this.env)}/overlay/${session.channel.id}#key=${key}`, viewerUrl: `https://www.twitch.tv/${session.channel.login}` });
     }
@@ -472,6 +487,12 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       const channel = session.channel;
       if (!body.connected) { await this.stopChat(channel, 'Twitch chat disconnected.'); return channel.id; }
       if (channel.pendingDeletion?.length || channel.subscriptionStatus === 'stopping') return json({ error: 'Twitch is still disconnecting. Try connecting again shortly.', subscriptionStatus: 'stopping' }, 409);
+      const hold = channel.chatWanted === false ? this.holdFor(channel) : null;
+      if (hold) {
+        if (channel.hold !== hold) { channel.hold = hold; await this.persist(); }
+        return json({ error: chatHoldText[hold], code: hold === 'full' ? 'live_full' : 'month_full' }, 409);
+      }
+      delete channel.hold;
       channel.generation = (channel.generation ?? 0) + 1;
       channel.chatWanted = true; channel.lastStudioAt = Date.now();
       if (channel.subscriptionStatus !== 'enabled') { channel.subscriptionStatus = 'pending'; channel.subscriptionRetryAt = Date.now() + 1000; channel.subscriptionAttempts = 0; }
@@ -553,16 +574,21 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     const own = sessions.filter(([, session]) => session.channelId === c.id).sort((a, b) => a[1].expiresAt - b[1].expiresAt);
     const ended = own.slice(0, Math.max(0, own.length - CONTROL_LIMITS.sessionsPerChannel + 1)).map(([id]) => id);
     if (sessions.length - ended.length >= CONTROL_LIMITS.sessions) return refused('full', 'Too many people are signed in right now.', 429, clear);
+    // A held channel wants chat, so a fresh sign-in tries for a place again.
+    const wantsChat = !!existing?.hold || (existing?.chatWanted ?? true);
     const overlayKey = existing ? undefined : randomToken();
     this.data.channels[c.id] = { id: c.id, login: c.login, name: c.name, generation: (existing?.generation ?? 0) + 1, botGeneration: existing?.botGeneration ?? 0, credentials: await this.seal(c, `channel:${c.id}`),
       overlayKey: existing?.overlayKey ?? await this.seal(overlayKey, `overlay:${c.id}`), overlayKeyHash: existing?.overlayKeyHash ?? await sha256(overlayKey!),
       scopes: c.scopes, validatedAt: c.validatedAt, subscriptionId: existing?.subscriptionStatus === 'revoked' ? undefined : existing?.subscriptionId,
       moderationSubscriptions: existing?.subscriptionStatus === 'revoked' ? {} : existing?.moderationSubscriptions ?? {},
-      subscriptionStatus: existing?.chatWanted === false ? existing.subscriptionStatus : existing?.subscriptionStatus === 'enabled' ? 'enabled' : 'pending',
-      chatWanted: existing?.chatWanted ?? true, lastStudioAt: Date.now(), pendingDeletion: existing?.pendingDeletion ?? [],
+      subscriptionStatus: existing && !wantsChat ? existing.subscriptionStatus : existing?.subscriptionStatus === 'enabled' ? 'enabled' : 'pending',
+      chatWanted: wantsChat, lastStudioAt: Date.now(), pendingDeletion: existing?.pendingDeletion ?? [],
       subscriptionSecretHash: existing?.subscriptionSecretHash, resubscribeAfterDeletion: existing?.resubscribeAfterDeletion,
       deleteRetryAt: existing?.deleteRetryAt, deleteAttempts: existing?.deleteAttempts,
       subscriptionRetryAt: Date.now() + 1000, subscriptionAttempts: 0, active: true };
+    const channel = this.data.channels[c.id]!; const placed = this.allowed(existing) && existing.chatWanted !== false;
+    const hold = wantsChat && !placed ? this.holdFor(channel) : null;
+    if (hold) { this.markChatStopped(channel); channel.hold = hold; }
     const token = randomToken(); const sessionId = await sha256(token);
     for (const id of ended) delete this.data.sessions[id];
     this.data.sessions[sessionId] = { channelId: c.id, csrf: randomToken(), expiresAt: Date.now() + CONTROL_LIMITS.sessionMs };
@@ -673,7 +699,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   }
   private markChatStopped(channel: RegisteredChannel): void {
     channel.generation = (channel.generation ?? 0) + 1;
-    channel.chatWanted = false;
+    channel.chatWanted = false; delete channel.hold;
     channel.resubscribeAfterDeletion = false;
     channel.pendingDeletion = [...new Set([...(channel.pendingDeletion ?? []), ...(channel.subscriptionId ? [channel.subscriptionId] : []), ...Object.values(channel.moderationSubscriptions ?? {})])];
     channel.subscriptionStatus = channel.pendingDeletion.length ? 'stopping' : 'offline';

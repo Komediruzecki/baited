@@ -1,4 +1,5 @@
 import type { AwardBoard, GameView, Studio } from '../shared/types';
+import type { ChatHold } from '../shared/chat-hold';
 import type { SelectedDeck } from '../shared/card-library';
 import { retryDelay } from './retry';
 
@@ -11,6 +12,7 @@ export interface EdgeBootstrap {
   viewerUrl?: string;
   user?: { id: string; login: string; name: string };
   bot?: { configured: boolean; authorized: boolean; channelAllowed: boolean; name?: string; canAuthorize?: boolean };
+  hold?: ChatHold;
 }
 export interface EdgeSnapshot {
   type: 'snapshot'; protocol: 1; revision: number; generation: number;
@@ -406,5 +408,7 @@ export function edgeStudio(snapshot: EdgeSnapshot, bootstrap: EdgeBootstrap): St
     overlayUrl: bootstrap.overlayUrl ?? '', speechProvider: 'moonshine', speechReady: true,
     chatBot: { mode: bootstrap.bot?.authorized ? 'twitch' : bootstrap.bot?.configured ? 'unauthorized' : 'unconfigured',
       name: bootstrap.bot?.name ?? 'baity_bot', channelAllowed: bootstrap.bot?.channelAllowed ?? false, problem: null, recent: [] },
+    // The room reports the live connection sooner than the next bootstrap, so it wins.
+    ...(bootstrap.hold && snapshot.room.connection.status !== 'connected' ? { chatHold: bootstrap.hold } : {}),
   };
 }

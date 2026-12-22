@@ -2,6 +2,8 @@ import type { BotReplyCommand } from './chat-commands.js';
 import type { GameView } from '../../app/shared/types.js';
 import type { GameEvent } from '../../app/server/game.js';
 import type { VoiceDraftRef } from '../../app/server/voice-draft.js';
+import type { ChatHold } from '../../app/shared/chat-hold.js';
+import type { PilotUsage } from './usage-meter.js';
 
 /** Secrets are Worker bindings, never checked-in configuration values. */
 export interface ControlEnv {
@@ -15,6 +17,8 @@ export interface ControlEnv {
   EDGE_CHANNEL_LOGIN_ALLOWLIST?: string;
   EDGE_MAX_CHANNELS?: string;
   EDGE_ADMISSION?: string;
+  EDGE_MAX_LIVE_CHANNELS?: string;
+  EDGE_MONTHLY_STREAM_HOURS?: string;
   EDGE_STUDIO_IDLE_MINUTES?: string;
   EDGE_PILOT_SECRET_B64?: string;
   EDGE_TOKEN_ENCRYPTION_KEY_B64?: string;
@@ -65,6 +69,8 @@ export interface RegisteredChannel extends TwitchUser {
   subscriptionSecretHash?: string;
   resubscribeAfterDeletion?: boolean;
   chatWanted?: boolean;
+  /** Chat is off because it had to wait, not because the streamer turned it off. */
+  hold?: ChatHold;
   lastStudioAt?: number;
   pendingDeletion?: string[];
   deleteRetryAt?: number;
@@ -124,6 +130,7 @@ export interface ControlState {
   pausedUntil: number;
   receipts: BotReceipt[];
   nextValidationAt: number;
+  usage?: PilotUsage;
 }
 export const DEFAULT_CHANNEL_LOGINS = ['komediruzecki7', 'lakeeko', 'yahwehwastaken'] as const;
 export const CONTROL_LIMITS = {
