@@ -14,6 +14,7 @@ export interface ControlEnv {
   EDGE_PUBLIC_ORIGIN?: string;
   EDGE_CHANNEL_LOGIN_ALLOWLIST?: string;
   EDGE_MAX_CHANNELS?: string;
+  EDGE_ADMISSION?: string;
   EDGE_STUDIO_IDLE_MINUTES?: string;
   EDGE_PILOT_SECRET_B64?: string;
   EDGE_TOKEN_ENCRYPTION_KEY_B64?: string;
@@ -68,6 +69,8 @@ export interface RegisteredChannel extends TwitchUser {
   pendingDeletion?: string[];
   deleteRetryAt?: number;
   deleteAttempts?: number;
+  /** Set by the operator. Kept with the Twitch id, so a renamed channel stays blocked. */
+  blocked?: { at: number; reason: string };
   active: boolean;
 }
 export interface TwitchChatEvent {
@@ -124,8 +127,12 @@ export interface ControlState {
 }
 export const DEFAULT_CHANNEL_LOGINS = ['komediruzecki7', 'lakeeko', 'yahwehwastaken'] as const;
 export const CONTROL_LIMITS = {
-  sessions: 100,
-  pendingOAuth: 100,
+  sessions: 1000,
+  /** One account's sign-ins never use up another channel's room in the list. */
+  sessionsPerChannel: 5,
+  registered: 100,
+  registeredOpen: 1000,
+  pendingOAuth: 1000,
   queue: 100,
   // 10 channels x 600 admitted chat events/minute x 10 minutes, plus clock margin.
   dedupe: 65_000,

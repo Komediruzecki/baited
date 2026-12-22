@@ -9,9 +9,16 @@ export const errorContent = Object.freeze({
   forbidden: { code: '403', title: 'This seat is reserved.', detail: 'This page isn’t available to your account. Return to Studio to check your connection.', action: 'Back to Studio' },
   limited: { code: '429', title: 'One beat at a time.', detail: 'There have been too many requests. Wait a moment before trying again.', action: 'Back to Studio' },
   request: { code: 'REQUEST ERROR', title: 'That move didn’t land.', detail: 'Baited couldn’t accept this request. Return to Studio and try the action again.', action: 'Back to Studio' },
+  invite: { code: 'INVITE ONLY', title: 'This table is invite only.', detail: 'Baited is still testing with a few invited channels, and yours isn’t on the list yet.', action: 'Back to Studio' },
+  blocked: { code: 'CHANNEL OFF', title: 'This channel is benched.', detail: 'Baited is switched off for this Twitch channel. Write to us if that looks like a mistake.', action: 'Back to Studio' },
+  full: { code: 'FULL HOUSE', title: 'Every seat is taken.', detail: 'Baited can’t take another channel right now. Try again a little later.', action: 'Try again' },
+  cancelled: { code: 'SIGN-IN STOPPED', title: 'You folded early.', detail: 'The Twitch request was closed before you approved it. Baited needs that approval to read your chat.', action: 'Back to Studio' },
   stopped: { code: 'PILOT PAUSED', title: 'Taking a breather.', detail: 'This pilot has been paused. Try again when the test reopens.', action: 'Try again' },
   setup: { code: 'PILOT SETUP', title: 'The table isn’t ready.', detail: 'The pilot still needs its server setup. Contact the test host, then try again.', action: 'Try again' },
 });
+
+/** A response can name its own page here. Only a key of `errorContent` counts, never text. */
+export const errorKindHeader = 'x-baited-error';
 
 export function errorKindForStatus(status) {
   if (status === 404) return 'missing';
@@ -83,9 +90,10 @@ export function renderErrorDocument(kind = 'missing', surface = 'app', overlay =
 /** Keep response status, cookies and rate-limit headers; only replace a document's error body. */
 export function withErrorDocument(request, response, surface = 'app') {
   if (response.status < 400 || !isDocumentNavigation(request)) return response;
-  const kind = errorKindForDocument(new URL(request.url).pathname, response.status);
+  const named = response.headers.get(errorKindHeader);
+  const kind = named && Object.hasOwn(errorContent, named) ? named : errorKindForDocument(new URL(request.url).pathname, response.status);
   const headers = new Headers(response.headers);
-  for (const name of ['content-length', 'content-encoding', 'etag']) headers.delete(name);
+  for (const name of ['content-length', 'content-encoding', 'etag', errorKindHeader]) headers.delete(name);
   headers.set('content-type', 'text/html; charset=utf-8');
   headers.set('cache-control', 'no-store');
   headers.set('x-robots-tag', 'noindex, nofollow');
