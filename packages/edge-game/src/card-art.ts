@@ -91,10 +91,12 @@ export class RoomArt {
       ? this.sql.exec<{ n: number; total: number }>('SELECT count(*) AS n, coalesce(sum(bytes),0) AS total FROM card_art').one()
       : this.sql.exec<{ n: number; total: number }>('SELECT count(*) AS n, coalesce(sum(bytes),0) AS total FROM card_art WHERE owner=?', owner).one();
   }
-  uploads(): ArtUploads {
-    return this.sql.exec<{ uploads: string }>('SELECT uploads FROM card_art_state WHERE id=1').one().uploads === 'refused' ? 'refused' : 'allowed';
+  /** The operator's decision for this channel. `undecided` holds until there is one: only a decision has a reason. */
+  uploads(undecided: ArtUploads = 'allowed'): ArtUploads {
+    const { uploads, reason } = this.sql.exec<{ uploads: string; reason: string | null }>('SELECT uploads,reason FROM card_art_state WHERE id=1').one();
+    return uploads === 'refused' ? 'refused' : reason === null ? undecided : 'allowed';
   }
-  status() { const { n, total } = this.usage(); return { images: n, bytes: total, uploads: this.uploads() }; }
+  status(undecided?: ArtUploads) { const { n, total } = this.usage(); return { images: n, bytes: total, uploads: this.uploads(undecided) }; }
   canAttach(owner: string, id: string): boolean {
     const row = this.row(id);
     return !!row && row.owner === owner && row.purpose === 'card' && this.current(row);
@@ -103,11 +105,11 @@ export class RoomArt {
     const rows = this.sql.exec<Row>(`SELECT ${COLUMNS} FROM card_art WHERE owner=? ORDER BY created_at,id`, owner).toArray();
     return { art: rows.map((row) => this.view(row)), bytes: rows.reduce((sum, row) => sum + row.bytes, 0), limits: LIMITS };
   }
-  async add(owner: string, bytes: Uint8Array, options: ArtUploadOptions, now: number): Promise<CardArtView> {
+  async add(owner: string, bytes: Uint8Array, options: ArtUploadOptions, now: number, undecided?: ArtUploads): Promise<CardArtView> {
     const { width, height } = pngInfo(bytes);
     const sha256 = hex(await crypto.subtle.digest('SHA-256', bytes));
     // Everything below runs without another await, so a purge cannot land between these checks and the insert.
-    if (this.uploads() === 'refused')
+    if (this.uploads(undecided) === 'refused')
       throw new EdgeArtError(403, 'art_refused', 'Image uploads are off for this channel. Write to hello@irchiinnuss.com to ask about it.');
     const source = options.sourceId ? this.row(options.sourceId) : undefined;
     if (options.sourceId && (!source || source.owner !== owner || source.purpose !== 'source' || !this.current(source)))

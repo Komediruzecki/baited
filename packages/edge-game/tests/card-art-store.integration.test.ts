@@ -22,7 +22,7 @@ before(async () => {
         try {
           switch (url.pathname) {
             case '/add': return Response.json(await this.art.add(owner, new Uint8Array(await request.arrayBuffer()),
-              { purpose: q('purpose') ?? 'card', source: q('source') ?? 'upload', ...(q('sourceId') ? { sourceId: q('sourceId') } : {}) }, Date.now()), { status: 201 });
+              { purpose: q('purpose') ?? 'card', source: q('source') ?? 'upload', ...(q('sourceId') ? { sourceId: q('sourceId') } : {}) }, Date.now(), q('undecided') ?? 'allowed'), { status: 201 });
             case '/list': return Response.json(this.art.list(owner));
             case '/read': return new Response(this.art.read(owner, q('id')));
             case '/remove': this.art.remove(owner, q('id'), new Set(JSON.parse(q('refs') ?? '[]'))); return Response.json({ ok: true });
@@ -31,7 +31,7 @@ before(async () => {
             case '/verify': return Response.json(this.art.verify(q('room') ?? 'edge-123', q('round'), q('id'), q('token')));
             case '/purge': return Response.json(this.ctx.storage.transactionSync(() => this.art.purge('reported', Date.now())));
             case '/allow': this.art.allow('cleared', Date.now()); return Response.json(this.art.status());
-            case '/status': return Response.json(this.art.status());
+            case '/status': return Response.json(this.art.status(q('undecided') ?? 'allowed'));
           }
           return new Response('Not found.', { status: 404 });
         } catch (error) {
@@ -116,4 +116,15 @@ test('store: signed round URLs, purge and allow', async () => {
   assert.deepEqual(await add('purge', png(8, 8)), { status: 403, body: { code: 'art_refused' } });
   assert.deepEqual(await (await call('purge', '/allow')).json(), { images: 0, bytes: 0, uploads: 'allowed' });
   assert.equal((await add('purge', png(8, 8))).status, 201);
+});
+
+test('a channel follows the default until the operator decides, then only the operator counts', async () => {
+  const uploads = async (undecided: string) => (await (await call('decided', '/status', { undecided })).json() as { uploads: string }).uploads;
+  assert.deepEqual([await uploads('allowed'), await uploads('refused')], ['allowed', 'refused']);
+  assert.deepEqual(await add('decided', png(4, 4), { undecided: 'refused' }), { status: 403, body: { code: 'art_refused' } });
+  await call('decided', '/allow');
+  assert.equal(await uploads('refused'), 'allowed');
+  assert.equal((await add('decided', png(4, 4), { undecided: 'refused' })).status, 201);
+  await call('decided', '/purge');
+  assert.equal(await uploads('allowed'), 'refused');
 });

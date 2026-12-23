@@ -10,8 +10,8 @@ import { Check, Trash2 } from './icons';
 import './card-artwork.css';
 
 const PixelArtEditor = lazy(() => import('./PixelArtEditor'));
-export function CardArtwork({ artId, csrf, disabled, onChange, onBusyChange }: {
-  artId?: string; csrf: string; disabled: boolean; onChange: (id?: string) => void; onBusyChange: (busy: boolean) => void;
+export function CardArtwork({ artId, csrf, disabled, off, onChange, onBusyChange }: {
+  artId?: string; csrf: string; disabled: boolean; /** This channel can't add images of its own. */ off: boolean; onChange: (id?: string) => void; onBusyChange: (busy: boolean) => void;
 }) {
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [editor, setEditor] = useState(false), [libraryOpen, setLibraryOpen] = useState(false);
@@ -91,17 +91,18 @@ export function CardArtwork({ artId, csrf, disabled, onChange, onBusyChange }: {
     finally { setBusy(''); }
   };
   return <section className="card-artwork" aria-label="Card artwork">
-    <div className="card-maker__subheading"><h3>Card artwork</h3><span>Optional</span></div>
-    <p className="card-maker__hint">Upload your own image or draw it, pixel by pixel. Without one, the card uses Baited art or the word itself.</p>
+    <div className="card-maker__subheading"><h3>Card artwork</h3>{!off && <span>Optional</span>}</div>
+    {off ? <p className="card-maker__hint">Your own images are off for this channel. Write to <a href="mailto:hello@irchiinnuss.com?subject=Baited%20card%20images">hello@irchiinnuss.com</a> to ask for them.</p>
+      : <p className="card-maker__hint">Upload your own image or draw it, pixel by pixel. Without one, the card uses Baited art or the word itself.</p>}
     {artId && <div className="card-artwork__current"><img src={`/api/studio/card-art/${encodeURIComponent(artId)}.png`} alt="Your card illustration" width={72} height={72} /><span><Check size={16} />Custom image selected</span><Button type="button" className="text" disabled={disabled || !!busy || editor} onClick={() => { onChange(undefined); setDocument(undefined); setSource(undefined); setNotice('Image removed from this edit. Save the pack to keep this change.'); }}>Remove from card</Button></div>}
-    <div className="card-artwork__actions">
+    {!off && <><div className="card-artwork__actions">
       <Button type="button" className="secondary" disabled={disabled || !!busy || editor} onClick={() => input.current?.click()}>Upload image</Button>
       <Button type="button" className="secondary" disabled={disabled || !!busy || editor} onClick={(event) => { editorTrigger.current = event.currentTarget; void openEditor(); }}>{artId ? 'Edit as pixel art' : 'Draw pixel art'}</Button>
       <Button type="button" className="text" disabled={disabled || !!busy || editor} onClick={() => void showLibrary()}>Saved images</Button>
     </div>
     <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden aria-label="Upload card image" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file); }} />
     <p className="card-maker__hint">Large photos are resized to fit the card. Nothing is cropped or stretched.</p>
-    <p className="card-artwork__policy">PNG, JPEG or WebP. Up to 5 MB, {CARD_ART_LIMITS.inputEdge} px per side and {CARD_ART_LIMITS.inputPixels / 1_000_000} megapixels. Use images you have permission to share. Sexual imagery is not allowed; {isEdgeRuntime() ? 'Studio checks each image on this device before it uploads, and images that break the rules are removed.' : 'images are checked before saving.'} Checks can miss content or reject a harmless image.</p>
+    <p className="card-artwork__policy">PNG, JPEG or WebP. Up to 5 MB, {CARD_ART_LIMITS.inputEdge} px per side and {CARD_ART_LIMITS.inputPixels / 1_000_000} megapixels. Use images you have permission to share. Sexual imagery is not allowed; {isEdgeRuntime() ? 'Studio checks each image on this device before it uploads, and images that break the rules are removed.' : 'images are checked before saving.'} Checks can miss content or reject a harmless image.</p></>}
     {!!busy && <p role="status" className="card-artwork__status">{busy}</p>}
     {!!error && <p role="alert" className="card-maker__field-error">{error}</p>}
     {!!notice && <p role="status" className="card-artwork__status">{notice}</p>}

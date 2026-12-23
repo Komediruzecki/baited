@@ -6,7 +6,7 @@ import { allowedLogins, cookieValue, decryptValue, encryptValue, maximumChannels
   randomToken, sameOrigin, sameText, secretBytes, sessionCookie, SESSION_COOKIE, sha256, signPilotCapability, studioIdleMilliseconds, verifyWebhook } from './control-auth.js';
 import { CONTROL_LIMITS, type ControlEnv, type ControlSession, type ControlState, type Credentials, type RegisteredChannel,
   type RoomAnnouncement, type TwitchChatEvent, type TwitchUser } from './control-types.js';
-import { admissionMode, pilotLimits } from './pilot-policy.js';
+import { admissionMode, cardImages, pilotLimits } from './pilot-policy.js';
 import { errorKindHeader, type ErrorKind } from '../../app/shared/error-pages.js';
 import { chatHoldText, type ChatHold } from '../../app/shared/chat-hold.js';
 import { meterUsage } from './usage-meter.js';
@@ -171,7 +171,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   }
   private configured(): boolean {
     try {
-      publicOrigin(this.env); admissionMode(this.env); pilotLimits(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
+      publicOrigin(this.env); admissionMode(this.env); cardImages(this.env); pilotLimits(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
       secretBytes(this.env.EDGE_PILOT_SECRET_B64); secretBytes(this.env.EDGE_TOKEN_ENCRYPTION_KEY_B64);
       return this.env.EDGE_PILOT_ENABLED === 'true' && !!this.env.TWITCH_CLIENT_ID && !!this.env.TWITCH_CLIENT_SECRET &&
         !!this.env.TWITCH_EVENTSUB_SECRET && this.env.TWITCH_EVENTSUB_SECRET.length >= 32 && this.env.TWITCH_EVENTSUB_SECRET.length <= 100 &&
@@ -296,7 +296,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       let room: Record<string, unknown> = {available:false}, cardArt: Record<string, unknown> | null = null;
       try {
         const response = await internalFetch(this.roomStub(c.id),new Request('https://room.internal/internal/operator-status',{
-          method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({channelId:c.id})}));
+          method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({channelId:c.id,login:c.login})}));
         if (response.ok) {
           const value=object(await response.json());
           const counts=['viewerSockets','studioSockets','overlaySockets','participants'] as const;

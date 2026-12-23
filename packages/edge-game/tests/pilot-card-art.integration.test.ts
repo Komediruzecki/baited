@@ -76,19 +76,20 @@ function viewerToken(channelId: string) {
 }
 const card = (target: string, artId?: string) => ({ target, difficulty: 'medium', blockedClues: [`${target}a`, `${target}b`], acceptedSpellings: [], ...(artId ? { artId } : {}) });
 
-test('pilot card art: Studio uploads checked images, viewers see the round card, and the operator can purge', { timeout: 60_000 }, async () => {
+/** The whole Worker with both channels signed in. */
+async function startPilot(bindings: Record<string, string> = {}) {
   const options = createLocalOptions({ port: 0, statePath: false, script, bindings: {
     EDGE_POC_ENABLED: 'false', EDGE_PILOT_ENABLED: 'true', EDGE_LOCAL_FIXTURE_AUTH: 'false',
     EDGE_PUBLIC_ORIGIN: ORIGIN, EDGE_ALLOWED_HOSTS: 'pilot.test', EDGE_ALLOWED_ORIGINS: ORIGIN,
     EDGE_CHANNEL_LOGIN_ALLOWLIST: CHANNELS.map((channel) => channel.login).join(','), EDGE_MAX_CHANNELS: '2',
     EDGE_PILOT_SECRET_B64: Buffer.alloc(32, 17).toString('base64'), EDGE_OPERATOR_KEY: OPERATOR_KEY,
     EDGE_TOKEN_ENCRYPTION_KEY_B64: Buffer.alloc(32, 29).toString('base64'), TWITCH_EXTENSION_SECRET_B64: EXTENSION_SECRET,
-    TWITCH_CLIENT_ID: 'fixture-client', TWITCH_CLIENT_SECRET: 'fixture-client-secret', TWITCH_EVENTSUB_SECRET: 'public-card-art-fixture-webhook-not-a-credential',
+    TWITCH_CLIENT_ID: 'fixture-client', TWITCH_CLIENT_SECRET: 'fixture-client-secret', TWITCH_EVENTSUB_SECRET: 'public-card-art-fixture-webhook-not-a-credential', ...bindings,
   } });
   const worker = options.workers[0].config;
   worker.env.CONTROL = { type: 'durable-object', worker: worker.name, exportName: 'TwitchControl' };
   worker.exports.TwitchControl = { type: 'durable-object', storage: 'sqlite' };
-  const mf = new Miniflare(options), clients: EdgeRoomTransport[] = [];
+  const mf = new Miniflare(options);
   try {
     await mf.ready;
     const request = (path: string, init: RequestInit = {}) => mf.dispatchFetch(`${ORIGIN}${path}`, {
@@ -116,7 +117,14 @@ test('pilot card art: Studio uploads checked images, viewers see the round card,
     const operator = (path: string, body?: unknown) => request(path, body === undefined
       ? { headers: { authorization: `Bearer ${OPERATOR_KEY}` } }
       : { method: 'POST', headers: { authorization: `Bearer ${OPERATOR_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { mf, request, control, bootstraps, cookie, other, csrf, otherCsrf, checked, upload, list, operator };
+  } catch (error) { await mf.dispose(); throw error; }
+}
 
+test('pilot card art: Studio uploads checked images, viewers see the round card, and the operator can purge', { timeout: 60_000 }, async () => {
+  const { mf, request, control, bootstraps, cookie, other, csrf, otherCsrf, checked, upload, list, operator } = await startPilot();
+  const clients: EdgeRoomTransport[] = [];
+  try {
     // Signed out, cross-site, unchecked and malformed uploads never store anything.
     assert.equal((await request('/api/studio/card-art')).status, 401);
     assert.equal((await upload(png(8, 8), {}, cookie, 'wrong-token')).status, 403, 'A change needs the CSRF token.');
@@ -235,4 +243,25 @@ test('pilot card art: Studio uploads checked images, viewers see the round card,
     for (const transport of clients) transport.close?.();
     await mf.dispose();
   }
+});
+
+test('an open pilot takes images from reserved channels, and from others once the operator allows them', { timeout: 30_000 }, async () => {
+  const { mf, request, cookie, other, csrf, otherCsrf, upload, operator } = await startPilot({
+    EDGE_ADMISSION: 'open', EDGE_CARD_IMAGES: 'listed', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'komediruzecki7' });
+  try {
+    const add = async (as: string, token: string) => { const { status, body } = await upload(png(8, 8), {}, as, token); return [status, body.code]; };
+    // What Studio and the operator are told about each channel.
+    const told = async () => {
+      const library = async (as: string) => (await (await request('/api/studio/cards', { headers: { cookie: as } })).json() as CardLibraryView).imagesOff;
+      const status = await (await operator('/api/operator/status')).json() as { channels: { login: string; cardArt: { uploads: string } }[] };
+      const uploads = (login: string) => status.channels.find((channel) => channel.login === login)?.cardArt.uploads;
+      return { reserved: [await library(cookie), uploads('komediruzecki7')], newcomer: [await library(other), uploads('lakeeko')] };
+    };
+    assert.deepEqual(await told(), { reserved: [undefined, 'allowed'], newcomer: [true, 'refused'] });
+    assert.deepEqual([await add(cookie, csrf), await add(other, otherCsrf)], [[201, undefined], [403, 'art_refused']]);
+    await operator('/api/operator/card-art', { login: 'lakeeko', action: 'allow', reason: 'Asked by email' });
+    await operator('/api/operator/card-art', { login: 'komediruzecki7', action: 'purge', reason: 'Reported image' });
+    assert.deepEqual(await told(), { reserved: [true, 'refused'], newcomer: [undefined, 'allowed'] });
+    assert.deepEqual([await add(cookie, csrf), await add(other, otherCsrf)], [[403, 'art_refused'], [201, undefined]]);
+  } finally { await mf.dispose(); }
 });

@@ -35,6 +35,8 @@ export interface CardLibraryView {
   selected: SelectedDeck;
   builtin: { counts: Record<Difficulty, number> };
   limits: typeof CARD_LIMITS;
+  /** Set when this channel can't add card images of its own. */
+  imagesOff?: true;
 }
 export interface CardIssue { path: string; message: string }
 const word = z.string().trim().toLowerCase().regex(/^[a-z]{2,24}$/, 'Use one English word, 2–24 letters.');
