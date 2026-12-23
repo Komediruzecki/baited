@@ -139,7 +139,7 @@ export default {
         const ingress = await pilotIngress(request, env);
         if ('response' in ingress) return cors(withErrorDocument(request,ingress.response), values(env.EDGE_ALLOWED_ORIGINS).includes(request.headers.get('origin')??'') ? request.headers.get('origin') : null);
         request = ingress.request;
-        const publicControl=["/api/session","/api/edge/session","/api/edge/overlay","/api/edge/chat","/api/logout","/api/bot/authorize","/api/twitch/eventsub",
+        const publicControl=["/api/session","/api/edge/session","/api/edge/overlay","/api/edge/chat","/api/logout","/api/account/delete","/api/bot/authorize","/api/twitch/eventsub",
           "/auth/twitch","/auth/twitch/bot","/auth/twitch/callback"];
         if(publicControl.includes(url.pathname)) return withErrorDocument(request,await control(env).fetch(request));
         const cards=/^\/api\/studio\/cards(\/(?:pack|archive|select))?$/.exec(url.pathname);

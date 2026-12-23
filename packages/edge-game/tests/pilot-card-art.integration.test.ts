@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
+import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { before, test } from 'node:test';
 import { build } from 'esbuild';
@@ -25,13 +26,21 @@ before(async () => {
   const result = await build({ stdin: { contents: `
     import gateway from '../src/index.js';
     import { TwitchControl as BaseControl } from '../src/control.js';
-    export { ChannelRoom } from '../src/room.js';
+    import { ChannelRoom as BaseRoom } from '../src/room.js';
+    /** Every stored row as text, so a test can search it. */
+    const stored = (sql) => sql.exec("SELECT name FROM sqlite_master WHERE type='table'").toArray().filter(({name}) => !/^(_cf_|sqlite_)/.test(name))
+      .map(({name}) => name+JSON.stringify(sql.exec('SELECT * FROM '+name).toArray())).join(' ');
+    export class ChannelRoom extends BaseRoom { storedFixture() { return stored(this.ctx.storage.sql); } }
     export default {fetch(request,env) {
       const headers=new Headers(request.headers);headers.set('host',new URL(request.url).host);
       return gateway.fetch(new Request(request,{headers}),env);
     }};
     export class TwitchControl extends BaseControl {
+      revoked=[];
       async pumpFixture() { await this.alarm(); }
+      storedFixture() { return stored(this.ctx.storage.sql); }
+      revokedFixture() { return this.revoked; }
+      revisionFixture(id) { return this.committed.channels[id].connectionRevision; }
       async externalFetch(input, init={}) {
         const url=new URL(input), headers=new Headers(init.headers);
         const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko']};
@@ -39,6 +48,9 @@ before(async () => {
           const params=new URLSearchParams(init.body), code=params.get('code')||'komediruzecki7';
           return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,
             refresh_token:'fixture-refresh:'+code,expires_in:7200,scope:['user:read:chat','user:bot','channel:bot']});
+        }
+        if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/revoke') {
+          this.revoked.push(new URLSearchParams(init.body).get('token'));return new Response(null,{status:200});
         }
         const code=(headers.get('authorization')||'').split('fixture-access:')[1]||'komediruzecki7';
         const [id,login]=users[code]||users.komediruzecki7;
@@ -74,6 +86,15 @@ function viewerToken(channelId: string) {
     .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
   return `${parts}.${createHmac('sha256', Buffer.from(EXTENSION_SECRET, 'base64')).update(parts).digest('base64url')}`;
 }
+/** A room connection read off the wire: Miniflare's own client reports the server's close only once TCP ends, which it leaves to the browser. */
+function connection(port: number, path: string, token: string) {
+  return new Promise<{ closed: Promise<number> }>((joined) => {
+    const tcp = connect(port, '127.0.0.1', () => tcp.write([`GET ${path} HTTP/1.1`, 'Host: pilot.test', `Origin: ${ORIGIN}`, `MF-Original-URL: ${ORIGIN}${path}`, 'CF-Connecting-IP: 192.0.2.42',
+      'Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13', `Sec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}`, `Sec-WebSocket-Protocol: baited.v1, baited.auth.${token}`, '', ''].join('\r\n')));
+    const closed = new Promise<number>((resolve) => tcp.on('data', (data) => { if (data[0] === 0x88) { resolve(data.readUInt16BE(2)); tcp.destroy(); } }));
+    tcp.once('data', (data) => { assert.match(data.toString('latin1'), /^HTTP\/1\.1 101 /); joined({ closed }); });
+  });
+}
 const card = (target: string, artId?: string) => ({ target, difficulty: 'medium', blockedClues: [`${target}a`, `${target}b`], acceptedSpellings: [], ...(artId ? { artId } : {}) });
 
 /** The whole Worker with both channels signed in. */
@@ -97,15 +118,17 @@ async function startPilot(bindings: Record<string, string> = {}) {
     } as any) as unknown as Promise<Response>;
     const controlNS = await mf.getDurableObjectNamespace('CONTROL');
     const control = controlNS.get(controlNS.idFromName('control-v1')) as any;
-    const sessions: string[] = [], bootstraps: EdgeBootstrap[] = [];
-    for (const channel of CHANNELS) {
+    const rooms = await mf.getDurableObjectNamespace('ROOMS');
+    const signIn = async (login: string) => {
       const start = await request('/auth/twitch');
       const state = new URL(start.headers.get('location')!).searchParams.get('state');
-      const callback = await request(`/auth/twitch/callback?state=${state}&code=${channel.login}`, { headers: { cookie: cookies(start) } });
+      const callback = await request(`/auth/twitch/callback?state=${state}&code=${login}`, { headers: { cookie: cookies(start) } });
       assert.equal(callback.status, 302, await callback.text());
-      sessions.push(cookies(callback));
-      bootstraps.push(await (await request('/api/edge/session', { headers: { cookie: sessions.at(-1)! } })).json() as EdgeBootstrap);
-    }
+      const cookie = cookies(callback);
+      return { cookie, bootstrap: await (await request('/api/edge/session', { headers: { cookie } })).json() as EdgeBootstrap };
+    };
+    const sessions: string[] = [], bootstraps: EdgeBootstrap[] = [];
+    for (const channel of CHANNELS) { const { cookie, bootstrap } = await signIn(channel.login); sessions.push(cookie); bootstraps.push(bootstrap); }
     const [cookie, other] = sessions as [string, string];
     const [csrf, otherCsrf] = bootstraps.map((bootstrap) => bootstrap.csrf!) as [string, string];
     const checked = { origin: ORIGIN, 'content-type': 'image/png', [CARD_ART_CHECK_HEADER]: CARD_ART_CHECK };
@@ -117,7 +140,7 @@ async function startPilot(bindings: Record<string, string> = {}) {
     const operator = (path: string, body?: unknown) => request(path, body === undefined
       ? { headers: { authorization: `Bearer ${OPERATOR_KEY}` } }
       : { method: 'POST', headers: { authorization: `Bearer ${OPERATOR_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    return { mf, request, control, bootstraps, cookie, other, csrf, otherCsrf, checked, upload, list, operator };
+    return { mf, request, control, rooms, signIn, bootstraps, cookie, other, csrf, otherCsrf, checked, upload, list, operator };
   } catch (error) { await mf.dispose(); throw error; }
 }
 
@@ -263,5 +286,61 @@ test('an open pilot takes images from reserved channels, and from others once th
     await operator('/api/operator/card-art', { login: 'komediruzecki7', action: 'purge', reason: 'Reported image' });
     assert.deepEqual(await told(), { reserved: [true, 'refused'], newcomer: [undefined, 'allowed'] });
     assert.deepEqual([await add(cookie, csrf), await add(other, otherCsrf)], [[403, 'art_refused'], [201, undefined]]);
+  } finally { await mf.dispose(); }
+});
+
+test('Delete my data leaves no trace of the channel, and signing in again starts empty', { timeout: 60_000 }, async () => {
+  const { mf, request, control, rooms, signIn, bootstraps, cookie, other, csrf, otherCsrf, upload, list, operator } = await startPilot();
+  try {
+    const { channelId } = bootstraps[0]!, room = rooms.get(rooms.idFromName(`channel:${channelId}`)) as any;
+    await sleep(1100); await control.pumpFixture(); await control.pumpFixture();
+    const painted = (await upload(png(8, 8))).body.art.id;
+    assert.equal((await upload(png(8, 8), {}, other, otherCsrf)).status, 201);
+    assert.equal((await request('/api/studio/cards/pack', jsonPost({ name: 'Painted', status: 'published', cards: WORDS.map((word, i) => card(word, i ? undefined : painted)) },
+      { cookie, 'x-csrf-token': csrf }))).status, 200);
+    const overlayLink = (bootstraps[0] as unknown as { overlayUrl: string }).overlayUrl;
+    const overlay = await (await request('/api/edge/overlay', jsonPost({ channelId, key: new URL(overlayLink).hash.slice(5) }))).json() as EdgeBootstrap;
+    const port = Number((await mf.ready).port);
+    const [studio, obs, viewer] = await Promise.all([bootstraps[0]!.token, overlay.token, viewerToken(channelId)].map((token) => connection(port, `/v1/rooms/${channelId}/socket`, token)));
+    const traces = async () => {
+      const text = await control.storedFixture() + await room.storedFixture();
+      return ['komediruzecki7', 'Painted', 'trombone', painted].filter((trace) => text.includes(trace));
+    };
+    assert.equal((await traces()).length, 4);
+
+    const remove = (as: string, token: string) => request('/api/account/delete', jsonPost({}, { cookie: as, 'x-csrf-token': token }));
+    assert.equal((await remove(cookie, otherCsrf)).status, 403, 'Deleting needs the CSRF token.');
+    assert.equal((await traces()).length, 4);
+    const deleted = await remove(cookie, csrf);
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    assert.match(deleted.headers.get('set-cookie') ?? '', /^__Host-baited_session=;.*Max-Age=0/);
+    assert.equal((await request('/api/edge/session', { headers: { cookie } })).status, 401);
+    // Panels come back to learn that the channel is gone. Studio and OBS stay closed, as after signing out.
+    assert.deepEqual(await Promise.all([studio, obs, viewer].map((socket) => socket!.closed)), [1008, 1008, 1013]);
+    assert.deepEqual(await control.revokedFixture(), ['fixture-access:komediruzecki7'], 'Twitch ends the access as well.');
+
+    // Requests let in just before the deletion can still reach the room.
+    const identity = { authKind: 'twitch-extension', channelId, subject: 'late', role: 'viewer', stableIdentity: true, canControl: false, expiresAt: Date.now() + 60_000, generation: null };
+    const late = await room.fetch('https://room.internal/state', { headers: { 'x-edge-identity': JSON.stringify(identity), 'x-edge-channel-login': 'komediruzecki7' } });
+    assert.equal(late.status, 409);
+    await room.fetch('https://room.internal/internal/control', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ channelId, type: 'connection', login: 'komediruzecki7', status: 'connected', connectionRevision: await control.revisionFixture(channelId) }) });
+
+    // The registration goes on its own, a few seconds later, once Twitch has dropped the chat subscriptions.
+    const gone = async (login: string) => { for (let i = 0; i < 60 && (await control.storedFixture()).includes(login); i++) await sleep(100); };
+    await gone('komediruzecki7');
+    assert.deepEqual(await traces(), []);
+    assert.equal((await list(other)).art.length, 1, 'The other channel keeps its data.');
+    const again = await signIn('komediruzecki7');
+    assert.notEqual((again.bootstrap as unknown as { overlayUrl: string }).overlayUrl, overlayLink);
+    assert.deepEqual((await (await request('/api/studio/cards', { headers: { cookie: again.cookie } })).json() as CardLibraryView).packs, []);
+    assert.equal((await request(`/v1/rooms/${channelId}/state`, { headers: { origin: ORIGIN, authorization: `Bearer ${again.bootstrap.token}` } })).status, 200, 'Studio works again.');
+
+    // Deleting is no way around an operator's decision about images.
+    await operator('/api/operator/card-art', { login: 'lakeeko', action: 'purge', reason: 'Reported image' });
+    assert.equal((await remove(other, otherCsrf)).status, 200);
+    await gone('lakeeko');
+    const back = await signIn('lakeeko');
+    assert.equal((await upload(png(8, 8), {}, back.cookie, back.bootstrap.csrf!)).body.code, 'art_refused');
   } finally { await mf.dispose(); }
 });

@@ -131,7 +131,15 @@ Local fixture results do not establish these live outcomes. The first run is a f
 
 Room state includes the current round, bounded hint/review history, scores and command/event replay receipts. Control stores encrypted Twitch credentials, sessions, channel registration, bounded delivery retries and bot metadata. It deletes a channel's Twitch tokens once the streamer is signed out and chat is off. Audio is not sent; short final speech text can be used in catch/review state. Built-in artwork is static and public; the selected live word remains role-restricted.
 
-This pilot exposes Card Maker for word packs only, with no image tools, and no account deletion UI. Data deletion is an operator task with a reviewed exact channel/resource list. Disconnecting ends ingestion; it does not erase stored state or revoke every upstream Twitch grant. Retention/deletion automation is a production follow-up, not an implicit promise of this test.
+Disconnecting ends ingestion; it does not erase stored state.
+
+**Delete my data** in Stream setup (`POST /api/account/delete`) signs the channel out everywhere, stops its chat, revokes its Twitch token and empties its room: rounds, scores, settings, card packs, images and receipts. Its registration goes a few seconds later, once Twitch has dropped the chat subscriptions. The decision is stored first, so a step that fails is retried until it works. Until then a new sign-in gets the "unavailable" page. After that the channel starts from nothing, with a new OBS link.
+
+Three things can outlast a deletion:
+
+- The operator's decisions: a block, and a refusal of images.
+- In the emptied room, a marker with the number of the last connection. It keeps out requests that were already on their way.
+- Cloudflare's recovery copies. A Durable Object can be restored to any point in the past 30 days, and [its documentation](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) does not say that deleting ends that.
 
 To end an ordinary test: finish/pause the round, disable the microphone, choose Disconnect chat, confirm subscription removal, sign out and remove the pilot OBS source. Failed Twitch DELETE requests remain in a durable retry queue; the UI must not claim removal before confirmation.
 
@@ -145,4 +153,4 @@ Stop the test immediately if a live secret appears in a Studio/OBS/broadcaster f
 
 ## Follow-ups after a successful pilot
 
-Measure actual Cloudflare request, duration and SQLite-write totals during normal use before increasing admission. Then address retained-data deletion/backup, operational alerts, hot-room fanout and sustained failure/load evidence. Custom card images require the separate trusted image scanning, approval and removal design; they must not be enabled by merely adding an R2 binding.
+Measure actual Cloudflare request, duration and SQLite-write totals during normal use before increasing admission. Then address backup, operational alerts, hot-room fanout and sustained failure/load evidence. Custom card images require the separate trusted image scanning, approval and removal design; they must not be enabled by merely adding an R2 binding.

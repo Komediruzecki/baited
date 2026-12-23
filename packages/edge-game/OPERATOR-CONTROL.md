@@ -96,6 +96,12 @@ The response is `{ login, uploads, removedImages, removedBytes, removedPacks }`.
 
 The block belongs to the Twitch account id, so renaming the channel does not lift it. Card packs, images and scores stay; purge images separately if that is the reason.
 
+## Deleting a channel's data
+
+A signed-in streamer does this with **Delete my data** in Stream setup. For one who asks by email, `POST /api/operator/channel` with `{ "login": "channelname", "action": "delete", "reason": "..." }` does the same. The response is `{ login, deleted }`. `deleted: false` means the room or Twitch has not confirmed yet; Control keeps retrying, and the channel leaves `status` when it is done.
+
+First make sure that the request comes from the channel's owner. There is no undo. A blocked channel stays blocked, so its registration remains with the block. [What can outlast a deletion](./PILOT.md#storage-privacy-and-stopping) is listed in the pilot notes.
+
 ## Safe first installation on an existing pilot
 
 1. Keep `EDGE_PILOT_ENABLED=false` for the first deployment. Bind the operator key from Proton and set `EDGE_OPERATOR_INITIAL_ENABLED=false`.

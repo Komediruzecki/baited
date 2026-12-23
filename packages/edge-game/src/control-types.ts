@@ -77,6 +77,8 @@ export interface RegisteredChannel extends TwitchUser {
   pendingDeletion?: string[];
   deleteRetryAt?: number;
   deleteAttempts?: number;
+  /** "Delete my data" was accepted. The registration goes once the room is empty and Twitch has dropped its subscriptions. */
+  deleting?: { attempts: number; retryAt: number };
   /** Set by the operator. Kept with the Twitch id, so a renamed channel stays blocked. */
   blocked?: { at: number; reason: string };
   active: boolean;
