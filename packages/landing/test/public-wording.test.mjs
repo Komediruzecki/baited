@@ -26,3 +26,16 @@ test('the setup guide says packs work in Studio', async () => {
   assert.doesNotMatch(cards, /not enabled|local app/)
   assert.match(cards, /<strong>Cards<\/strong>/)
 })
+
+test('the privacy page and the terms name Irchiinnuss as the one who runs Baited', async () => {
+  for (const route of ['privacy/index.html', 'terms/index.html']) {
+    const html = (await page(route)).replace(/\s+/g, ' ')
+    assert.doesNotMatch(html, /personal project|komediruzecki7/i, route)
+    assert.match(html, /Irchiinnuss, a sole proprietorship \(obrt\) registered in Croatia/, route)
+    // The registered name and address stay on the company's own page, not in this public repository.
+    assert.match(html, /<a href="https:\/\/irchiinnuss\.com\/privacy\/[^"]*"\s*>company details<\/a/, route)
+    assert.match(html, /<a href="mailto:hello@irchiinnuss\.com">/, route)
+  }
+  assert.match(await page('privacy/index.html'), /href="https:\/\/azop\.hr\/"/)
+  assert.match(await page('terms/index.html'), /Croatian law applies/)
+})

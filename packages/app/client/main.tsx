@@ -2349,7 +2349,7 @@ function Privacy() {
       <header className="viewer-header"><a className="brand" href="/">{brand}</a><a className="text-button" href="/">Back to baited <ArrowUpRight size={16} /></a></header>
       <main className="privacy-copy">
         <h1>Privacy</h1>
-        <p>Baited is a word game that streamers play with their Twitch chat. For a privacy question or a deletion request, write to <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a>.</p>
+        <p>Baited is a word game that streamers play with their Twitch chat. It’s made and run by Irchiinnuss, a sole proprietorship (obrt) registered in Croatia (<a href="https://irchiinnuss.com/privacy/#:~:text=Data%20controller" target="_blank" rel="noreferrer">company details</a>). For a privacy question or a deletion request, write to <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a>.</p>
         <h2>Your microphone</h2>
         <p>Microphone access is optional. Moonshine recognizes speech in your browser. Audio stays on your device. Final text, word timing and timing counters reach the game server so it can check a possible catch. A detected catch confirms after 15 seconds unless the streamer rejects it. A mistaken win can be reversed.</p>
         <h2>Your game and chat</h2>
