@@ -2,7 +2,7 @@
 
 **Checked 29 October 2026.** USD before tax. The Worker pilot and client adapters are implemented and deployed inactive, with no public route. This document does not claim a live Twitch acceptance test or measured Cloudflare bill. The later owner-authorized deployment created the Worker, assets and two Durable Object namespaces and uploaded six secrets. No hosted gameplay or load/cost test has run. See [the deployment receipt](./INACTIVE-DEPLOYMENT.md).
 
-The pilot uses the existing deck, initially allows only `komediruzecki7`, and limits each channel to 100 round participants and 100 concurrent viewer sockets. The next proposed expansion adds `lakeeko` and `yahwehwastaken` after a successful first test. Channel capacity is configurable up to 10. Viewers must be signed into Twitch; anonymous Extension tokens cannot occupy pilot seats. Custom cards, uploads and scanners are excluded; the pilot configuration does not bind an R2 bucket.
+The pilot admits the listed channels, or any Twitch channel once `EDGE_ADMISSION` is `open`, and limits each to 100 round participants and 500 concurrent viewer sockets. Viewers must be signed into Twitch; anonymous Extension tokens cannot occupy pilot seats. Card packs and images live in the channel's room; the pilot configuration does not bind an R2 bucket.
 
 ## Who sees the hidden card?
 
@@ -122,13 +122,13 @@ Counted on 22 December 2026 from the real gateway, Control and Room code in the 
 | Chat message, no round running | 1 | 2 | 0 |
 | Chat message in a round, new player | 1 | 2 | 18 |
 | Chat message in a round, returning player | 1 | 2 | 10 |
-| Viewer joins | 1 | 2 | 1 |
+| Viewer joins | 1 | 2 | 0 |
 | Microphone lease renewal | 1 | 2 | 5 |
 | Audio progress frame | 0 | 0.05 | 0.1 |
 | Spoken sentence | 0 | 0.1 | 4 |
 | Round start and end, 60 players | 2 | 4 | 180 |
 
-Rows written cost more than everything else together. Outgoing messages are free, so viewers cost little: locally, one room updated 1,000 connections in 21 ms and 2,000 in 47 ms.
+Rows written cost more than everything else together. Outgoing messages are free, so viewers cost little: locally, one room updated 1,000 connections in 21 ms and 2,000 in 47 ms. With 500 signed viewers on one channel, also locally through the whole Worker: all 500 joined within five seconds, a new round reached them all in 34 ms, everyone was back 1.8 seconds after all connections dropped, and 500 joining in the same instant waited 1.3 seconds at most with nobody refused.
 
 Full price of one live hour (chat on, microphone on, 18 rounds, Room awake throughout), before any included usage:
 
@@ -205,7 +205,7 @@ These are averages: ten simultaneous starts use ten slots immediately. A hypothe
 | 100,000 load the Extension | At least 100,000 admissions/connections, plus renewals and extra instances |
 | All use the old one-second poll | Up to 360M requests/hour; Worker request charges alone would be $105 after a fresh 10M allowance |
 | All stay connected for 30 two-minute rounds | 100k initial connections and 3M card-start frames, before other updates; only 30 card selections |
-| Current pilot cap | 100 viewer sockets/channel; overflow is rejected. The Extension stops after a refused initial connection instead of automatically retrying it. |
+| Current pilot cap | 500 viewer sockets/channel; overflow is rejected. The Extension stops after a refused initial connection instead of automatically retrying it. |
 
 A single DO permits at most 32,768 hibernating sockets and has a documented soft limit around 1,000 requests/second. A 100,000-Extension audience therefore needs a separate fanout design and testing; outgoing-message pricing does not establish capacity. [Socket limit](https://developers.cloudflare.com/durable-objects/api/state/#acceptwebsocket), [DO request limit](https://developers.cloudflare.com/durable-objects/platform/limits/#how-much-work-can-a-single-durable-object-do)
 
