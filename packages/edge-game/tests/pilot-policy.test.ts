@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { admissionMode, cardImages, pilotLimits, pilotLogins } from '../src/pilot-policy.js';
 
@@ -31,4 +32,12 @@ test('open mode keeps the channel list as reserved places within the live limit'
   assert.throws(() => pilotLogins({ ...open, EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(26) }), /Invalid channel allowlist/);
   // The invited pilot still refuses a list longer than its channel limit.
   assert.throws(() => pilotLogins({ EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(4) }), /Invalid channel allowlist/);
+});
+
+test('the shipped pilot settings are accepted, closed and open', async () => {
+  const { vars } = JSON.parse((await readFile(new URL('../wrangler.pilot.jsonc', import.meta.url), 'utf8')).replace(/^\s*\/\/.*$/gm, ''));
+  // One refused value would close the pilot on its next deploy.
+  for (const EDGE_ADMISSION of ['allowlist', 'open']) assert.doesNotThrow(() => {
+    const env = { ...vars, EDGE_ADMISSION }; admissionMode(env); cardImages(env); pilotLimits(env); pilotLogins(env);
+  }, EDGE_ADMISSION);
 });

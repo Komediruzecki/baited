@@ -6,7 +6,7 @@ Prepared on 29 October 2026 and activated under the owner’s authorization on 3
 
 The owner has enabled the current test. Start with one of the two invited streamers: sign into Studio, connect chat, enable local Moonshine and start a round. A different Twitch account sees the secret card in the native Extension and sends clues through normal Twitch chat. Studio shows those clues and the detected catch for a 15-second review window before automatic confirmation. OBS shows the public result. Run this acceptance sequence before expanding the pilot further.
 
-The built-in deck plays by default. Since 2 November 2026 the owner has put Card Maker word packs in scope: a signed-in streamer can save up to 10 packs and 100 cards and deal a pack to the next round. Card images, uploads, scanning, R2, D1 and Containers stay out of scope. Assets are static; the room, its card packs and the control state live in SQLite Durable Objects.
+The built-in deck plays by default. Since 2 November 2026 the owner has put Card Maker word packs in scope: a signed-in streamer can save up to 10 packs and 100 cards and deal a pack to the next round. Studio checks card images in the streamer's browser, and the channel's room stores them. Server-side scanning, R2, D1 and Containers stay out of scope. Assets are static; the room, its card packs and the control state live in SQLite Durable Objects.
 
 The configured hostname is `pilot-baited.maff.app`. Existing `dev-play-baited.maff.app`, `play-baited.maff.app` and landing domains were not moved by this activation. Choosing a different pilot hostname means updating the public origin, exact host/origin allowlists, Extension build values and OAuth callback together.
 
@@ -19,10 +19,11 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 | `EDGE_ADMISSION` | `allowlist` | Who may sign in. `allowlist` admits only the logins below. `open` admits any Twitch channel and treats that list as reserved places. See [Opening to any channel](#opening-to-any-channel). |
 | `EDGE_CHANNEL_LOGIN_ALLOWLIST` | `komediruzecki7,lakeeko,yahwehwastaken` | Three invited streamer channels. OAuth must prove an allowlisted identity. A browser-supplied channel name grants nothing. |
 | `EDGE_MAX_CHANNELS` | `3` | Allowlist mode: the most channels that may register, up to 10. This is stricter than allowing 10 simultaneous games from an unlimited directory. |
-| `EDGE_MAX_LIVE_CHANNELS` | unset (same as `EDGE_MAX_CHANNELS`) | Open mode: channels with chat on at the same time, up to 50. |
-| `EDGE_MONTHLY_STREAM_HOURS` | unset (no limit) | Open mode: connected hours per calendar month (UTC), added up across all channels, before new games wait for the next month. |
+| `EDGE_MAX_LIVE_CHANNELS` | `25` | Open mode: channels with chat on at the same time, up to 50. Unset is the same as `EDGE_MAX_CHANNELS`. At 25 to 30 live games Baity reaches Twitch's message limit. |
+| `EDGE_MONTHLY_STREAM_HOURS` | `290` | Open mode: connected hours per calendar month (UTC), added up across all channels, before new games wait for the next month. Unset is no limit. 290 hours of mixed play cost about $10. |
+| `EDGE_CARD_IMAGES` | `listed` | Who may add card images of their own. `listed` is the channels on the list plus those the operator allows; everyone else plays with words. `all` (the default) is every channel. |
 | `EDGE_MAX_PARTICIPANTS` | `100` | Distinct chat identities admitted to each round. A 101st identity remains in normal Twitch chat but is ignored by the game. Pilot implementation will not accept a value above 100. |
-| `EDGE_MAX_VIEWER_SOCKETS` | `100` | Concurrent viewer connections per channel; separate from participants. Up to 200 configurable after a deliberate capacity review. |
+| `EDGE_MAX_VIEWER_SOCKETS` | `500` | Concurrent viewer connections per channel; separate from participants. 500 is also the most the code accepts, because that is what was measured. |
 | `EDGE_CHAT_EVENTS_PER_MINUTE` | `600` | Chat messages per channel and minute that reach the game, up to 1,200. The rest stays ordinary Twitch chat. Deletions and commands from the streamer and moderators always pass. |
 | `EDGE_BOT_MESSAGES_PER_30_SECONDS` | `15` | Global shared bot budget, configurable from 1 to 18. Not per channel. |
 | `EDGE_STUDIO_IDLE_MINUTES` | `15` default | Stop Twitch subscriptions after Studio stops refreshing its authenticated session. Supports 5–60 minutes. Explicit reconnection is required afterward. |
@@ -31,7 +32,7 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 | `EDGE_OPERATOR_INITIAL_ENABLED` | `false` | Seed a durable stop on first operator rollout. Does not overwrite an existing operator decision. |
 | `limits.cpu_ms` | `1000` | Per-invocation CPU guard, also applicable to the Durable Objects; not a monthly spending cap. |
 
-Room controls and explicit state refreshes each have a 120/minute budget per role and identity. Viewer joins allow 12/minute per identity; Studio/OBS joins allow 120/minute. Viewer traffic cannot consume the Studio's buckets. Viewer sockets are capped at four per identity. Studio and OBS share eight reserved connection slots. The pilot requires viewers to sign into Twitch; identity sharing is not required. Brief tab visibility changes keep the socket; five minutes hidden releases it.
+Room controls and explicit state refreshes each have a 120/minute budget per role and identity. Viewer joins allow 12/minute per identity, counted in memory; Studio/OBS joins allow 120/minute. Viewer traffic cannot consume the Studio's buckets. Viewer sockets are capped at four per identity. Studio and OBS share eight reserved connection slots. The pilot requires viewers to sign into Twitch; identity sharing is not required. Brief tab visibility changes keep the socket; five minutes hidden releases it.
 
 Incoming frames and commands are limited to 8 KiB; viewer clients accept outgoing snapshots up to 64 KiB. A viewer may send four frames/second; ordinary Studio frames allow 16/second. The exact active microphone owner has a separate audio token bucket with a 48-frame burst allowance and 16/second refill, so a brief valid backlog can catch up. Every audio frame still passes sample-clock checks; exhausting that bucket closes with retryable code 1013. Invalid viewer commands close that connection before entering the mutation queue. The gateway additionally allows 600 dynamic requests/minute/IP and 10 OAuth initiations/minute/IP using Cloudflare's approximate, per-location rate limiter. Verify that namespace IDs `2026102901` and `2026102902` are unique in the deployment account before activation. These are abuse controls, not exact global quotas.
 
@@ -45,12 +46,13 @@ Adding another invited streamer is a small config change: add the exact login, i
 
 ### Opening to any channel
 
-Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it needs the owner's decision.
+Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it needs the owner's decision. The owner agreed its limits on 23 December 2026: 25 live channels, 290 hours a month, 500 viewers a channel, and words only for new channels.
 
 - **Places.** A channel takes a live place when it turns chat on, and gives it back when it turns chat off or Studio has been idle for `EDGE_STUDIO_IDLE_MINUTES`. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
 - **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used. The list may hold as many logins as there are live places.
 - **Hours.** Control adds up connected time across all channels. At the limit new games wait for the next month and running games finish, so a month can end a few hours over.
 - **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once. A full registry makes room by forgetting the channel unused for longest, after at least 90 days: its packs and scores stay, and it gets a new OBS link when it returns.
+- **Card images.** With `EDGE_CARD_IMAGES=listed`, a channel outside the list plays with words only, and Studio says so where the image tools would be. [The operator can allow its images](./OPERATOR-CONTROL.md#card-images).
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
 - **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
