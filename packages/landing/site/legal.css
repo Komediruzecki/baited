@@ -102,6 +102,11 @@ p {
   overflow-wrap: anywhere;
 }
 .legal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
   padding-block: 28px 40px;
   border-top: 1px solid #40364d;
   font-size: 0.88rem;

@@ -1,0 +1,19 @@
+/* The IRCHIINNUSS Design badge (design.irchiinnuss.com/badge), drawn inline in each footer. The studio's
+   snippet sizes and colors it with style attributes, which this site's content policy blocks: the
+   drawing's own light plate suits these dark footers, and the rest is here. */
+.irch-badge {
+  display: block;
+  flex: none;
+  width: fit-content;
+  border-radius: 3px;
+  line-height: 0;
+}
+.irch-badge svg {
+  display: block;
+  width: 92px;
+  height: auto;
+}
+.irch-badge:focus-visible {
+  outline: 2px solid #f7f7f7;
+  outline-offset: 4px;
+}
