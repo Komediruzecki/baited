@@ -6,6 +6,8 @@ Chat gets **banana**. Someone asks about smoothies. The streamer says it. Chat w
 
 Baited turns ordinary Twitch conversation into a secret-word game. Viewers see the card, the streamer sees the clock, and chat tries to land the word without giving the game away. Studio, the native Twitch Extension and the OBS overlay share one authoritative round.
 
+Baited is made and run by [Irchiinnuss](https://irchiinnuss.com/).
+
 Start with the local demo below. It needs no Twitch account.
 
 ## Try a local round
