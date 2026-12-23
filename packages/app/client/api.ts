@@ -9,7 +9,7 @@ export const canAuthorizeEdgeBot = () => edgeMode && studioTransport?.bootstrap?
 export async function authorizeEdgeBot(): Promise<string> {
   const transport = studioEdge();
   await transport.state();
-  if (!canAuthorizeEdgeBot()) throw new Error('The pilot operator connects the bot account.');
+  if (!canAuthorizeEdgeBot()) throw new Error('Only Baited’s operator connects the bot account.');
   const result = await direct<{ url: string }>('/api/bot/authorize', {}, transport.bootstrap?.csrf);
   const url = new URL(result.url);
   if (url.protocol !== 'https:' || url.hostname !== 'id.twitch.tv' || url.pathname !== '/oauth2/authorize')
@@ -39,7 +39,7 @@ async function direct<T>(path: string, body?: unknown, csrf?: string, signal?: A
       .json()
       .catch(() => ({ error: 'The server did not respond. Try again.' }));
     if (signal?.aborted || controller?.signal.aborted) throw new DOMException('The request was canceled.', 'AbortError');
-    if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed.'), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed.'), { status: response.status, code: data.code });
     return data;
   } finally {
     clearTimeout(timer);

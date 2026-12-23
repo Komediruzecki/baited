@@ -687,6 +687,17 @@ test('Twitch tokens are kept only while a streamer is signed in or has chat on',
   } finally { await f.mf.dispose(); }
 });
 
+test('Studio learns whether Baited is invite-only, and why a server that is not set up refuses it', async () => {
+  const session = async (bindings: Record<string, string>) => {
+    const f = await fixture(bindings);
+    try { const response = await f.request('/api/session'); return [response.status, await response.json()] as [number, any]; } finally { await f.mf.dispose(); }
+  };
+  const [invited, open, unfinished] = await Promise.all([session({}), session({ EDGE_ADMISSION: 'open' }), session({ EDGE_TOKEN_ENCRYPTION_KEY_B64: '' })]);
+  assert.deepEqual([invited[0], invited[1].inviteOnly], [200, true]);
+  assert.deepEqual([open[0], open[1].inviteOnly], [200, false]);
+  assert.deepEqual([unfinished[0], unfinished[1].code], [503, 'pilot_not_configured']);
+});
+
 /** Signs in and hands back what deleting this channel's data takes. */
 async function deletable(f: Awaited<ReturnType<typeof fixture>>) {
   const { cookie } = await login(f);

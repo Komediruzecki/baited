@@ -31,6 +31,7 @@ const readyState = (): ControlState => ({ version: 1, pending: {}, sessions: {},
 const json = (value: unknown, status = 200, extra: HeadersInit = {}) => new Response(JSON.stringify(value), { status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...extra } });
 const denied = () => json({ error: 'Access denied.' }, 403);
+const notConfigured = () => json({ error: 'Baited’s server is not set up yet.', code: 'pilot_not_configured' }, 503);
 /** A refusal whose page says what happened, instead of the general sign-in page. */
 const refused = (kind: ErrorKind, error: string, status: number, extra: Record<string, string> = {}) =>
   json({ error, code: kind }, status, { ...extra, [errorKindHeader]: kind });
@@ -426,13 +427,13 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       if(request.url==='https://control.internal/internal/operator-health' && request.method==='GET') {await this.ready;return json({enabled:this.running()});}
       if (OPERATOR_PATHS.includes(url.pathname)) return await this.operator(request);
       await this.ready;
-      if (!this.running() && url.origin !== 'https://control.internal' && url.pathname !== WEBHOOK) return json({error:'The pilot is stopped. Try again when the test reopens.',code:'pilot_stopped'},503);
+      if (!this.running() && url.origin !== 'https://control.internal' && url.pathname !== WEBHOOK) return json({error:'Baited is paused. Try again a little later.',code:'pilot_stopped'},503);
       if (url.pathname === CALLBACK && request.method === 'GET') return await this.callback(request, url);
       if (url.pathname === '/api/edge/chat' && request.method === 'POST') return await this.chatConnection(request);
       if (url.pathname === '/api/account/delete' && request.method === 'POST') return await this.deleteAccount(request);
       if (url.pathname === '/api/edge/overlay' && request.method === 'POST') {
         await this.ready;
-        if (!this.configured()) return json({ error: 'The hosted pilot is not configured.' }, 503);
+        if (!this.configured()) return notConfigured();
         if (url.origin !== publicOrigin(this.env) || url.username || url.password || url.hash) return denied();
         // This public capability exchange is read-only. A slow request body must
         // never occupy the queue shared by signed chat and session mutations.
@@ -452,11 +453,11 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       }
       if (url.pathname === '/api/session' && request.method === 'GET' || url.pathname === WEBHOOK && request.method === 'POST') {
         await this.ready;
-        if (!this.configured()) return json({ error: 'The hosted pilot is not configured.' }, 503);
+        if (!this.configured()) return notConfigured();
         if (url.origin !== publicOrigin(this.env) || url.username || url.password || url.hash) return denied();
         if (url.pathname === '/api/session') {
           const session = await this.session(request, this.committed);
-          return json({ runtime: 'edge', authenticated: !!session, twitchReady: true, demoAvailable: false, speechReady: true,
+          return json({ runtime: 'edge', authenticated: !!session, twitchReady: true, demoAvailable: false, speechReady: true, inviteOnly: admissionMode(this.env) !== 'open',
             ...(session ? { user: { name: session.channel.name, mode: 'twitch' }, csrf: session.value.csrf } : {}) });
         }
         const body = await boundedControlBody(request);
@@ -475,7 +476,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       if (request.url === 'https://control.internal/internal/studio-session' && request.method === 'POST') {
         await this.ready;
         if (!this.configured()) return denied();
-        if (!this.running()) return json({ error: 'The pilot is stopped.', code: 'pilot_stopped' }, 503);
+        if (!this.running()) return json({ error: 'Baited is paused. Try again a little later.', code: 'pilot_stopped' }, 503);
         const session = await this.session(request, this.committed);
         if (!session) return json({ error: 'Connect your Twitch account first.' }, 401);
         const body = object(JSON.parse(await boundedControlBody(request)));
@@ -496,15 +497,13 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     }
   }
   private async handle(request: Request): Promise<Response> {
-    if (!this.configured()) return json({ error: 'The hosted pilot is not configured.' }, 503);
-    if (!this.running()) return json({error:'The pilot is stopped.',code:'pilot_stopped'},503);
+    if (!this.configured()) return notConfigured();
+    if (!this.running()) return json({error:'Baited is paused. Try again a little later.',code:'pilot_stopped'},503);
     const url = new URL(request.url); this.prune();
     if (url.origin === 'https://control.internal' && request.method === 'POST') return this.internal(url.pathname, request);
     if (url.origin !== publicOrigin(this.env) || url.username || url.password || url.hash) return denied();
     if (url.pathname === '/auth/twitch' && request.method === 'GET') return this.beginOAuth('broadcaster');
     const session = await this.session(request);
-    if (url.pathname === '/api/session' && request.method === 'GET') return json({ runtime: 'edge', authenticated: !!session, twitchReady: true,
-      demoAvailable: false, speechReady: true, ...(session ? { user: { name: session.channel.name, mode: 'twitch' }, csrf: session.value.csrf } : {}) });
     if (!session) return json({ error: 'Connect your Twitch account first.' }, 401);
     if (url.pathname === '/api/edge/session' && request.method === 'GET') {
       session.channel.lastStudioAt = Date.now(); await this.persist();

@@ -646,7 +646,7 @@ export class ChannelRoom extends DurableObject<Env> {
       try {if(JSON.parse(request.headers.get('x-edge-identity')??'null')?.role==='viewer') return json({error:'Please try again shortly.'},503);}catch{return json({error:'Access denied.'},403);}
     }
     try { return await this.serial(() => this.fetchRequest(request)); }
-    catch { return json({error:'This test room is temporarily unavailable. Try again.'},503); }
+    catch { return json({error:'This room is temporarily unavailable. Try again.'},503); }
   }
   private async fetchRequest(request: Request): Promise<Response> {
     const internalPath=new URL(request.url).pathname;
@@ -655,7 +655,7 @@ export class ChannelRoom extends DurableObject<Env> {
     if((this.pilot() || this.env.EDGE_OPERATOR_KEY) && ['/internal/operator','/internal/operator-status'].includes(internalPath)) return this.operatorRoom(request,internalPath);
     // Moderation works while the pilot is stopped.
     if(this.pilot() && internalPath==='/internal/operator-card-art') return this.operatorArt(request);
-    if(this.operatorBlocked()) return json({error:'The pilot is stopped.',code:'pilot_stopped'},503);
+    if(this.operatorBlocked()) return json({error:'Baited is paused. Try again a little later.',code:'pilot_stopped'},503);
     if(this.pilotState.erased && internalPath!=='/internal/control') return json({error:'Channel not connected.'},409);
     if (this.pilot() && (internalPath==='/internal/card-art' || internalPath.startsWith('/internal/card-art/'))) return this.artRoute(request,internalPath);
     if (this.pilot() && internalPath.startsWith('/internal/cards')) return this.cardRoute(request,internalPath);
@@ -693,11 +693,11 @@ export class ChannelRoom extends DurableObject<Env> {
         await this.schedule(); return json({...result.body,snapshot:this.snapshot(identity.role)},result.status);
       }
       if (path === '/socket' && request.method === 'GET' && request.headers.get('upgrade') === 'websocket') {
-        if (!this.game) return json({error:'Start the test room first.'},404);
+        if (!this.game) return json({error:'Start the room first.'},404);
         const sockets = this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
         const max=this.pilot()?pilotLimits(this.env).viewerSockets+8:LIMITS.sockets;
         if ((this.pilot() && identity.role==='viewer' && sockets.filter(ws=>this.attachment(ws)?.identity.role==='viewer').length>=pilotLimits(this.env).viewerSockets) || sockets.length >= max || sockets.filter((ws) => this.attachment(ws)?.identity.subject === identity.subject).length >= LIMITS.socketsPerSubject)
-          return json({error:'This test room has reached its connection limit.'},429);
+          return json({error:'This room has reached its connection limit.'},429);
         if (this.pilot() && !this.admitActor(identity,'join',identity.role==='viewer'?12:pilotLimits(this.env).joinsPerMinute))
           return json({error:'Too many reconnects. Try again shortly.'},429);
         const pair = new WebSocketPair(); const [client,server] = Object.values(pair);
@@ -929,7 +929,7 @@ export class ChannelRoom extends DurableObject<Env> {
       // A service stop abandons the unfinished round without adding a score or
       // allowing an expired pending catch to settle when the service reopens.
       candidate.phase='idle';candidate.round=null;candidate.result=null;candidate.nextAt=null;candidate.mission=null;
-      candidate.mic='off';candidate.connection={status:'offline',detail:'The pilot was stopped. Connect chat and your microphone to play again.'};
+      candidate.mic='off';candidate.connection={status:'offline',detail:'Baited was paused. Connect chat and your microphone to play again.'};
     }
     try {
       this.ctx.storage.sql.exec('INSERT INTO pilot_operator_intent(id,revision) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET revision=max(revision,excluded.revision)',revision);

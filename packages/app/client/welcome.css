@@ -165,14 +165,14 @@
   margin: 0;
   font: 400 15px/1.55 var(--b-ui);
 }
-.signin-actions > .signin-pilot {
+.signin-actions > .signin-invite {
   display: flex;
   gap: 10px;
   align-items: baseline;
   color: var(--b-muted);
   font-size: 13px;
 }
-.signin-pilot::before {
+.signin-invite::before {
   content: '';
   flex: none;
   width: 6px;

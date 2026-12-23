@@ -164,6 +164,8 @@ export interface SessionInfo {
   twitchReady: boolean;
   demoAvailable: boolean;
   speechReady: boolean;
+  /** Only invited channels can sign in. The hosted server decides. */
+  inviteOnly?: boolean;
   user?: { name: string; mode: 'demo' | 'twitch' };
   csrf?: string;
 }
