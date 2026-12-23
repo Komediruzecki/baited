@@ -163,12 +163,13 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   /** Drops the registration unused for longest. Its room keeps packs, images and scores; a later sign-in only gets a new OBS link. */
   private forgetUnused(): boolean {
     const signedIn = this.signedIn(), listed = allowedLogins(this.env), before = Date.now() - CONTROL_LIMITS.forgetChannelMs;
-    const [oldest] = Object.values(this.data.channels).filter((channel) => !channel.blocked && channel.chatWanted === false && !channel.pendingDeletion?.length &&
+    const [oldest] = Object.values(this.data.channels).filter((channel) => !channel.blocked && !channel.deleting && channel.chatWanted === false && !channel.pendingDeletion?.length &&
       !signedIn.has(channel.id) && !listed.has(channel.login) && (channel.lastStudioAt ?? 0) <= before).sort((a, b) => (a.lastStudioAt ?? 0) - (b.lastStudioAt ?? 0));
     if (!oldest) return false;
-    delete this.data.channels[oldest.id]; delete this.data.channelSentAt[oldest.id]; delete this.data.channelSentWindow?.[oldest.id];
+    this.forget(oldest.id);
     return true;
   }
+  private forget(id: string): void { delete this.data.channels[id]; delete this.data.channelSentAt[id]; delete this.data.channelSentWindow?.[id]; }
   private configured(): boolean {
     try {
       publicOrigin(this.env); admissionMode(this.env); cardImages(this.env); pilotLimits(this.env); allowedLogins(this.env); maximumChannels(this.env); studioIdleMilliseconds(this.env);
@@ -202,8 +203,8 @@ export class TwitchControl extends DurableObject<ControlEnv> {
         if (channel.chatWanted === false && !signedIn.has(channel.id)) delete channel.credentials;
         const previous = this.committed.channels[channel.id];
         const connected = this.allowed(channel) && channel.chatWanted !== false && channel.subscriptionStatus === 'enabled';
-        // A new registration starts at the clock: the room may remember a higher number from one that was forgotten.
-        channel.connectionRevision = (previous?.connectionRevision ?? Math.floor(Date.now() / 1000)) +
+        // A new registration starts at the clock: the room may remember a higher number from one that was forgotten or deleted.
+        channel.connectionRevision = (previous?.connectionRevision ?? Date.now()) +
           (!previous?.connectionRevision || previous.connectionConnected !== connected ? 1 : 0);
         channel.connectionConnected = connected;
       }
@@ -262,6 +263,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     for (const c of Object.values(this.data.channels)) if (this.needsSubscription(c)) deadlines.push(c.subscriptionRetryAt ?? now + 1000);
     for (const c of Object.values(this.data.channels)) {
       if (c.pendingDeletion?.length) deadlines.push(c.deleteRetryAt ?? now + 1000);
+      if (c.deleting) deadlines.push(c.deleting.retryAt);
       if (this.allowed(c) && c.chatWanted !== false && c.lastStudioAt) deadlines.push(c.lastStudioAt + studioIdleMilliseconds(this.env));
     }
     const expiry = Object.values(this.data.pending).map((s) => s.expiresAt).concat(Object.values(this.data.sessions).map((s) => s.expiresAt));
@@ -353,19 +355,23 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     await this.syncOperatorRooms(true);
     return this.operatorStatus();
   }
-  /** Block a channel or lift its block. The block belongs to the Twitch id; the login only finds it. */
+  /** Block a channel, lift its block, or delete its data for a streamer who asked by email. The block belongs to the Twitch id; the login only finds it. */
   private async operatorChannel(input: Record<string, any> | null): Promise<Response> {
     const login=typeof input?.login==='string'?input.login.trim().toLowerCase():'';
-    if(!input || Object.keys(input).some(k=>!['login','action','reason'].includes(k)) || !/^[a-z0-9_]{1,25}$/.test(login) || !['block','unblock'].includes(input.action) ||
+    if(!input || Object.keys(input).some(k=>!['login','action','reason'].includes(k)) || !/^[a-z0-9_]{1,25}$/.test(login) || !['block','unblock','delete'].includes(input.action) ||
       typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>200 || /[\x00-\x1f\x7f]/.test(input.reason))
       return json({error:'Invalid operator request.',code:'invalid_request'},400);
-    return this.serial(async()=>{
+    const result=await this.serial(async()=>{
       const channel=registeredAs(this.data.channels,login);
       if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
+      if(input.action==='delete') return {channel,token:await this.beginDeletion(channel)};
       if(input.action==='block') {channel.blocked={at:Date.now(),reason:input.reason.trim()};await this.revokeChannel(channel);}
       else {delete channel.blocked;await this.persist();}
       return json({login:channel.login,blocked:!!channel.blocked});
     });
+    if(result instanceof Response) return result;
+    this.ctx.waitUntil(this.revokeToken(result.token));
+    return json({login:result.channel.login,deleted:await this.finishDeletion(result.channel.id)});
   }
   /** Purge a channel's card images (and optionally its packs) and refuse its uploads, or allow uploads again. */
   private async operatorArt(input: Record<string, any> | null): Promise<Response> {
@@ -423,6 +429,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       if (!this.running() && url.origin !== 'https://control.internal' && url.pathname !== WEBHOOK) return json({error:'The pilot is stopped. Try again when the test reopens.',code:'pilot_stopped'},503);
       if (url.pathname === CALLBACK && request.method === 'GET') return await this.callback(request, url);
       if (url.pathname === '/api/edge/chat' && request.method === 'POST') return await this.chatConnection(request);
+      if (url.pathname === '/api/account/delete' && request.method === 'POST') return await this.deleteAccount(request);
       if (url.pathname === '/api/edge/overlay' && request.method === 'POST') {
         await this.ready;
         if (!this.configured()) return json({ error: 'The hosted pilot is not configured.' }, 503);
@@ -519,6 +526,55 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     }
     return json({ error: 'Not found.' }, 404);
   }
+  /** "Delete my data" in Studio. Once the decision is stored, a step that fails is retried by the alarm, not by the streamer. */
+  private async deleteAccount(request: Request): Promise<Response> {
+    const accepted = await this.serial(async () => {
+      if (!this.running() || !this.configured() || new URL(request.url).origin !== publicOrigin(this.env)) return denied();
+      const session = await this.session(request);
+      if (!session) return json({ error: 'Connect your Twitch account first.' }, 401);
+      if (!this.csrf(request, session)) return denied();
+      return { id: session.channel.id, token: await this.beginDeletion(session.channel) };
+    });
+    if (accepted instanceof Response) return accepted;
+    this.ctx.waitUntil(this.revokeToken(accepted.token));
+    await this.finishDeletion(accepted.id);
+    return json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) });
+  }
+  /** Signs the channel out everywhere and stops its chat. Returns its Twitch token, which is no longer stored after this. */
+  private async beginDeletion(channel: RegisteredChannel): Promise<string | undefined> {
+    const token = channel.credentials && await decryptValue<{ accessToken: string }>(channel.credentials, this.env.EDGE_TOKEN_ENCRYPTION_KEY_B64, `channel:${channel.id}`)
+      .then((credentials) => credentials.accessToken, () => undefined);
+    for (const [id, session] of Object.entries(this.data.sessions)) if (session.channelId === channel.id) delete this.data.sessions[id];
+    this.markChatStopped(channel);
+    channel.active = false; delete channel.credentials; channel.scopes = []; channel.subscriptionStatus = 'revoked';
+    channel.deleting = { attempts: 0, retryAt: Date.now() + 1000 };
+    this.inboxQuery("DELETE FROM twitch_inbox WHERE delivered = 0 AND json_extract(payload, '$.channelId') = ?", channel.id);
+    await this.persist();
+    return token;
+  }
+  /** Ends the access at Twitch too. If this fails, the token still expires there, and Baited no longer has it. */
+  private async revokeToken(token: string | undefined): Promise<void> {
+    if (token) await this.externalFetch('https://id.twitch.tv/oauth2/revoke', { method: 'POST', body: new URLSearchParams({ client_id: this.env.TWITCH_CLIENT_ID!, token }) }).catch(() => {});
+  }
+  /** Empties the room, then forgets the channel. Until Twitch has dropped its chat subscriptions, the registration is what remembers them. */
+  private async finishDeletion(channelId: string): Promise<boolean> {
+    const channel = this.committed.channels[channelId]; if (!channel?.deleting) return true;
+    let emptied = false;
+    try {
+      emptied = (await internalFetch(this.roomStub(channelId), 'https://room.internal/internal/erase', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channelId, connectionRevision: channel.connectionRevision }) })).ok;
+    } catch { /* The alarm tries again. */ }
+    return this.serial(async () => {
+      const current = this.data.channels[channelId]; if (!current?.deleting) return true;
+      // A subscription still being made would outlive the registration, and Twitch would keep sending its chat.
+      const done = emptied && !current.pendingDeletion?.length && !this.providerTasks.has(`subscribe:${channelId}`);
+      if (!done) { const attempts = Math.min(6, current.deleting.attempts + 1); current.deleting = { attempts, retryAt: Date.now() + Math.min(60_000, 1000 * 2 ** attempts) }; }
+      // Deleting must not lift a block.
+      else if (current.blocked) { delete current.deleting; delete current.lastStudioAt; }
+      else this.forget(channelId);
+      await this.persist(); return done;
+    });
+  }
   private async chatConnection(request: Request): Promise<Response> {
     const prepared = await this.serial(async (): Promise<Response | string> => {
       if (!this.running() || !this.configured() || new URL(request.url).origin !== publicOrigin(this.env)) return denied();
@@ -607,6 +663,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     if (!this.admits(c.login)) return refused('invite', 'This channel is not on the pilot list yet.', 403, clear);
     const existing = this.data.channels[c.id]; const open = admissionMode(this.env) === 'open';
     if (existing?.blocked) return refused('blocked', 'Baited is switched off for this channel.', 403, clear);
+    if (existing?.deleting) return json({ error: 'Your data is still being deleted. Try again in a minute.' }, 503, clear);
     if (!open && !this.allowed(existing) && Object.values(this.data.channels).filter((channel) => this.allowed(channel)).length >= maximumChannels(this.env))
       return refused('full', 'The pilot channel limit has been reached.', 409, clear);
     if (!existing && Object.keys(this.data.channels).length >= (open ? CONTROL_LIMITS.registeredOpen : CONTROL_LIMITS.registered) && !this.forgetUnused())
@@ -1207,15 +1264,17 @@ export class TwitchControl extends DurableObject<ControlEnv> {
           if (this.allowed(target) && target.chatWanted !== false) return true;
           this.inboxQuery('DELETE FROM twitch_inbox WHERE id = ?', event.eventId); return false;
         });
+      const deleting = Object.values(this.data.channels).find((c) => c.deleting && c.deleting.retryAt <= Date.now());
       const channel = Object.values(this.data.channels).find((c) => this.needsSubscription(c) && (c.subscriptionRetryAt ?? 0) <= Date.now());
       const validate = this.tokenChecks().filter((check) => check.at <= Date.now()).slice(0, CONTROL_LIMITS.validationsPerAlarm).map((check) => check.id);
-      await this.persist(); return { stopping: stopping?.id, subscribe: channel?.id, validate, pending };
+      await this.persist(); return { stopping: stopping?.id, deleting: deleting?.id, subscribe: channel?.id, validate, pending };
     });
     if (!work) return;
     // Twitch waits stay outside the shared mutation queue. Each operation captures
     // a durable intent and applies results only to that still-current generation.
     await this.syncOperatorRooms();
     if (work.stopping) await this.deleteSubscriptions(work.stopping);
+    if (work.deleting) await this.finishDeletion(work.deleting);
     if (work.subscribe) await this.subscribe(work.subscribe);
     await this.sendOne();
     for (const channelId of work.validate) await this.validateCredential(channelId);

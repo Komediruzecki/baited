@@ -56,6 +56,7 @@ export class FixtureControl extends TwitchControl {
       if(this.holdProvider==='token'){this.data.appToken=undefined;delete this.data.channels['123'].moderationSubscriptions['channel.chat.clear_user_messages'];await this.persist();}
       return Response.json({ok:true});
     }
+    if (url.pathname==='/__fixture/removed') return Response.json(this.removed||[]);
     if (url.pathname==='/__fixture/provider-status') return Response.json({kind:this.heldProvider});
     if (url.pathname==='/__fixture/provider-release') {this.releaseProvider?.();return Response.json({ok:true});}
     if (url.pathname==='/__fixture/legacy') {
@@ -121,6 +122,7 @@ export class FixtureControl extends TwitchControl {
     if (url.pathname==='/__fixture/validation-status') return Response.json({holding:!!this.releaseValidation});
     if (url.pathname==='/__fixture/validation-release') {this.releaseValidation?.();await this.validationTask;return Response.json({ok:true});}
     if (url.pathname==='/__fixture/conflict') {this.conflict=true;this.pageConflict=url.searchParams.get('pages')==='true';return Response.json({ok:true});}
+    if (url.pathname==='/__fixture/unreadable-token') {await this.serial(async()=>{this.data.channels['123'].credentials.ciphertext='x'.repeat(64);await this.persist();});return Response.json({ok:true});}
     if (url.pathname==='/__fixture/secret-change') {this.data.channels['123'].subscriptionSecretHash='previous-secret-fingerprint';this.data.channels['123'].subscriptionRetryAt=0;await this.persist();return Response.json({ok:true});}
     if (url.pathname==='/__fixture/drop') {this.dropped=true;return Response.json({ok:true});}
     if (url.pathname==='/__fixture/fail-delete') {this.failDelete=url.searchParams.get('value')==='true';return Response.json({ok:true});}
@@ -129,7 +131,7 @@ export class FixtureControl extends TwitchControl {
       await this.alarm();return Response.json({ok:true});
     }
     if (url.pathname==='/__fixture/flush') {
-      for(const c of Object.values(this.data.channels)) {c.subscriptionRetryAt=0;c.deleteRetryAt=0;}
+      for(const c of Object.values(this.data.channels)) {c.subscriptionRetryAt=0;c.deleteRetryAt=0;if(c.deleting)c.deleting.retryAt=0;}
       this.data.channelSentAt={};
       this.ctx.storage.sql.exec('UPDATE twitch_inbox SET next_at=0 WHERE delivered=0');
       await this.alarm();return Response.json({ok:true});
@@ -145,6 +147,7 @@ export class FixtureControl extends TwitchControl {
       const params=new URLSearchParams(init.body);const code=params.get('code')||'komediruzecki7';
       return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,refresh_token:'fixture-refresh:'+code,expires_in:7200,scope:['user:read:chat','user:bot','channel:bot']});
     }
+    if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/revoke') return new Response(null,{status:200});
     const code=(headers.get('authorization')||'').split('fixture-access:')[1]||'komediruzecki7';
     const [id,login]=users[code]||(/^u\\d+$/.test(code)?[code.slice(1),'fixture_'+code.slice(1)]:users.komediruzecki7);
     if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/validate') {
@@ -154,7 +157,7 @@ export class FixtureControl extends TwitchControl {
     }
     if(url.origin==='https://api.twitch.tv' && url.pathname==='/helix/users') return Response.json({data:[{id,login,display_name:login}]});
     if(url.origin==='https://api.twitch.tv' && url.pathname==='/helix/eventsub/subscriptions') {
-      if(init.method==='DELETE') {if(!this.failDelete)this.conflict=false;return new Response(null,{status:this.failDelete?503:204});}
+      if(init.method==='DELETE') {(this.removed??=[]).push(url.searchParams.get('id'));if(!this.failDelete)this.conflict=false;return new Response(null,{status:this.failDelete?503:204});}
       if(init.method==='GET') {
         if(this.pageConflict && !url.searchParams.has('after'))return Response.json({data:[{id:'unrelated-subscription',type:'channel.chat.message',version:'1',condition:{broadcaster_user_id:'123',user_id:'123'},transport:{method:'webhook',callback:'https://another.example/api/twitch/eventsub'},status:'enabled'}],pagination:{cursor:'fixture-page-2'}});
         return Response.json({data:[{id:'sub-disabled',type:'channel.chat.message',version:'1',condition:{broadcaster_user_id:'123',user_id:'123'},transport:{method:'webhook',callback:'https://pilot.test/api/twitch/eventsub'},status:'notification_failures_exceeded'}]});
@@ -172,18 +175,19 @@ export class FixtureControl extends TwitchControl {
   }
 }
 export class FixtureRoom extends DurableObject {
-  failControl=false;failChat=false;holdPath='';releaseRoom=null;draftCurrent=true;calls=[];
+  failControl=false;failChat=false;failErase=false;holdPath='';releaseRoom=null;draftCurrent=true;calls=[];
   constructor(ctx,env) {super(ctx,env);ctx.blockConcurrencyWhile(async()=>{this.calls=await ctx.storage.get('calls')||[];});}
   async fetch(request) {
     const url=new URL(request.url),calls=this.calls;
     if(url.pathname==='/__fixture/calls') return Response.json(calls);
-    if(url.pathname==='/__fixture/config') {this.failControl=url.searchParams.get('fail')==='true';this.failChat=url.searchParams.get('fail')==='chat';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
+    if(url.pathname==='/__fixture/config') {this.failControl=url.searchParams.get('fail')==='true';this.failChat=url.searchParams.get('fail')==='chat';this.failErase=url.searchParams.get('fail')==='erase';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
     if(url.pathname==='/__fixture/release') {this.releaseRoom?.();this.releaseRoom=null;return Response.json({ok:true});}
     if(url.pathname==='/__fixture/connection') return Response.json({connected:await this.ctx.storage.get('connected')||false});
     const body=await request.json();calls.push({path:url.pathname,body});await this.ctx.storage.put('calls',calls);
     if(this.holdPath===url.pathname){this.holdPath='';await new Promise(resolve=>{this.releaseRoom=resolve});}
     if(url.pathname==='/internal/control' && this.failControl)return new Response(null,{status:503});
     if(url.pathname==='/internal/twitch-chat' && this.failChat)return new Response(null,{status:503});
+    if(url.pathname==='/internal/erase' && this.failErase)return new Response(null,{status:503});
     if(url.pathname==='/internal/voice-draft-current') return Response.json({current:this.draftCurrent});
     if(body.type==='connection' && body.connectionRevision>(await this.ctx.storage.get('connectionRevision')||0))
       await this.ctx.storage.put({connected:body.status==='connected',connectionRevision:body.connectionRevision});
@@ -683,6 +687,40 @@ test('Twitch tokens are kept only while a streamer is signed in or has chat on',
   } finally { await f.mf.dispose(); }
 });
 
+/** Signs in and hands back what deleting this channel's data takes. */
+async function deletable(f: Awaited<ReturnType<typeof fixture>>) {
+  const { cookie } = await login(f);
+  const { csrf } = await f.request('/api/edge/session', { headers: { cookie } }).then((r) => r.json()) as any;
+  return { cookie, remove: () => f.request('/api/account/delete', jsonPost({}, { cookie, 'x-csrf-token': csrf })),
+    registered: async () => !!(await f.request('/__fixture/state').then((r) => r.json()) as any).channels['123'] };
+}
+test('a deletion outlasts a busy room and a failed Twitch call, and signing in waits for it', async () => {
+  const f = await fixture();
+  try {
+    const { cookie, remove, registered } = await deletable(f); for (let i = 0; i < 4; i++) await f.request('/__fixture/flush');
+    await f.request('/__fixture/room-config/123?fail=erase'); await f.request('/__fixture/fail-delete?value=true'); await f.request('/__fixture/unreadable-token');
+    assert.equal((await remove()).status, 200, 'the decision is stored, the rest is retried');
+    assert.equal((await f.request('/api/edge/session', { headers: { cookie } })).status, 401);
+    assert.equal((await login(f)).callback.status, 503);
+    await f.request('/__fixture/room-config/123'); await f.request('/__fixture/flush');
+    assert.equal(await registered(), true, 'Twitch still sends chat for this channel');
+    await f.request('/__fixture/fail-delete?value=false'); for (let i = 0; i < 2; i++) await f.request('/__fixture/flush');
+    assert.equal(await registered(), false);
+    assert.equal((await login(f)).callback.status, 302);
+  } finally { await f.mf.dispose(); }
+});
+test('a chat subscription that Twitch confirms after a deletion is removed as well', async () => {
+  const f = await fixture();
+  try {
+    const { remove, registered } = await deletable(f);
+    await f.request('/__fixture/provider-hold?kind=subscribe'); const connecting = f.request('/__fixture/flush'); await heldProvider(f, 'subscribe');
+    assert.equal((await remove()).status, 200);
+    await f.request('/__fixture/provider-release'); await connecting; for (let i = 0; i < 3; i++) await f.request('/__fixture/flush');
+    assert.deepEqual(await f.request('/__fixture/removed').then((r) => r.json()), ['sub-123-channel.chat.message']);
+    assert.equal(await registered(), false);
+  } finally { await f.mf.dispose(); }
+});
+
 test('hourly token checks take five accounts at a time and wait five minutes after a failure', async () => {
   const f = await fixture({ EDGE_ADMISSION: 'open' });
   try {
@@ -1143,6 +1181,20 @@ test('an operator block ends sessions and chat, survives a rename and lifts on r
     assert.equal((await login(f, 'renamed')).callback.status, 302);
     state = await f.request('/__fixture/state').then((r) => r.json()) as any;
     assert.equal(state.channels['987'].login, 'outsider_renamed'); assert.equal(state.channels['987'].blocked, undefined);
+  } finally { await f.mf.dispose(); }
+});
+test('the operator deletes a channel on request, and a block outlives the deletion', async () => {
+  const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY, EDGE_ADMISSION: 'open' });
+  try {
+    await login(f, 'outsider'); await login(f, 'lakeeko');
+    const act = async (channel: string, action: string) => await f.request('/api/operator/channel', operatorChannel({ login: channel, action, reason: 'Asked by email' })).then((r) => r.json());
+    assert.deepEqual(await act('lakeeko', 'delete'), { login: 'lakeeko', deleted: true });
+    await act('outsider', 'block'); assert.deepEqual(await act('outsider', 'delete'), { login: 'outsider', deleted: true });
+    const { channels } = await f.request('/__fixture/state').then((r) => r.json()) as any;
+    assert.deepEqual(Object.keys(channels), ['987']); assert.equal(channels['987'].credentials, undefined); assert.equal(channels['987'].deleting, undefined);
+    for (const id of ['987', '456']) assert.ok((await f.request(`/__fixture/room/${id}`).then((r) => r.json()) as any[]).some((call) => call.path === '/internal/erase'), id);
+    assert.equal((await login(f, 'outsider')).callback.headers.get('x-baited-error'), 'blocked');
+    assert.equal((await login(f, 'lakeeko')).callback.status, 302);
   } finally { await f.mf.dispose(); }
 });
 test('operator channel requests are validated and need the operator key', async () => {

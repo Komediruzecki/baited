@@ -23,7 +23,7 @@ interface Speech { leaseId: string; roundId: string; epoch: number; samples: num
 type PilotEvent=GameEvent|{type:'bot-settings'}|{type:'chat-command';command:BotReplyCommand;userId:string}|({type:'voice-guess-draft';word:string}&VoiceDraftRef);
 interface Attachment { identity: AuthIdentity; lastInputAt: number; lastAuthRefreshAt?:number; sentViewRevision?:number; socketId?: string; microphoneLeases?:string[]; speech?: Speech; inputs?: {at:number;n:number}; audioInputs?:{at:number;tokens:number} }
 interface Lease { id:string; sessionId:string; socketId:string; expiresAt:number; lastAudioAt?:number; roundId?:string; epoch?:number }
-interface PilotState { operator?:{enabled:boolean;revision:number}; lease:Lease|null; microphoneStopRevision?:number; rates:Record<string,{at:number;n:number}>; chatConnected:boolean; connectionRevision?:number; viewRevisions?:Partial<Record<AuthIdentity['role'],number>>; botReplies?:{channelAt:number;users:Record<string,number>}; voiceDraft?:VoiceDraftState; voiceDraftLease?:string }
+interface PilotState { /** The channel's data was deleted. Nothing gets in until it signs in anew. */ erased?:true; operator?:{enabled:boolean;revision:number}; lease:Lease|null; microphoneStopRevision?:number; rates:Record<string,{at:number;n:number}>; chatConnected:boolean; connectionRevision?:number; viewRevisions?:Partial<Record<AuthIdentity['role'],number>>; botReplies?:{channelAt:number;users:Record<string,number>}; voiceDraft?:VoiceDraftState; voiceDraftLease?:string }
 const AUDIO_LEASE_REFRESH_MS=10_000;
 const eventSchema = z.object({eventId:z.string().min(1).max(200),channelId:z.string().regex(/^[1-9][0-9]{0,24}$/),
   at:z.number().finite(),kind:z.enum(['message','delete','clear-user']),messageId:z.string().min(1).max(200).optional(),
@@ -32,9 +32,9 @@ const eventSchema = z.object({eventId:z.string().min(1).max(200),channelId:z.str
 
 /** One channel, one writer. Only the gateway holds a namespace binding. */
 export class ChannelRoom extends DurableObject<Env> {
-  private store: RoomStore;
-  private art: RoomArt;
-  private cards: CardLibrary;
+  private store!: RoomStore;
+  private art!: RoomArt;
+  private cards!: CardLibrary;
   private cardsLoaded = false;
   private game: Game | null = null;
   private channel = '';
@@ -42,7 +42,7 @@ export class ChannelRoom extends DurableObject<Env> {
   private generation = 1;
   private now = Date.now();
   private projections = new Map<AuthIdentity['role'], ReturnType<Game['view']>>();
-  private receiptAt: number | null;
+  private receiptAt!: number | null;
   private tail: Promise<unknown> = Promise.resolve();
   private pending = 0;
   private operatorPendingRevision = 0;
@@ -130,13 +130,16 @@ export class ChannelRoom extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.open();
+    void ctx.blockConcurrencyWhile(() => this.loadCards());
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+  /** Reads what this room has stored, and creates what is missing. */
+  private open() {
+    const { ctx, env } = this;
     this.store = new RoomStore(ctx.storage.sql);
     this.art = new RoomArt(ctx.storage.sql);
     this.cards = this.library();
-    // A library that cannot be read keeps rounds on the built-in deck and Cards closed; it is never overwritten.
-    void ctx.blockConcurrencyWhile(async () => {
-      try { await this.cards.load(); this.cardsLoaded = true; } catch { this.cardsLoaded = false; }
-    });
     if (this.pilot() || env.EDGE_OPERATOR_KEY) {
       pilotLimits(env);
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS pilot_state(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
@@ -171,7 +174,36 @@ export class ChannelRoom extends DurableObject<Env> {
       if (this.game.data.owner !== this.channel) throw new Error('Room owner mismatch.');
     }
     this.receiptAt = this.store.receiptDeadline();
-    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+  /** A library that cannot be read keeps rounds on the built-in deck and Cards closed; it is never overwritten. */
+  private async loadCards() {
+    try { await this.cards.load(); this.cardsLoaded = true; } catch { this.cardsLoaded = false; }
+  }
+  /**
+   * "Delete my data": drops everything stored here. An operator's refusal of images stays, and so does a marker
+   * that keeps the room shut, because a request let in before the deletion could still arrive and fill it again.
+   * Only a new sign-in opens it: Control gives that registration a higher connection revision.
+   */
+  private async erase(request: Request): Promise<Response> {
+    if(request.method!=='POST' || new URL(request.url).origin!=='https://room.internal') return json({error:'Access denied.'},403);
+    const input=JSON.parse(await readBounded(request)) as Record<string,unknown>,connectionRevision=Number(input.connectionRevision);
+    if(typeof input.channelId!=='string' || !/^[1-9][0-9]{0,24}$/.test(input.channelId) || (this.channel && this.channel!==input.channelId) ||
+      !Number.isSafeInteger(connectionRevision)) return json({error:'Access denied.'},403);
+    // A repeat that arrives late must not touch a channel that has signed in again.
+    if(connectionRevision<(this.pilotState.connectionRevision??0)) return json({ok:true});
+    // Panels come back and learn that the channel is gone. Studio and OBS stay closed, as after signing out.
+    for(const ws of this.ctx.getWebSockets()) try {
+      if(this.attachment(ws)?.identity.role==='viewer') ws.close(1013,'This channel left Baited.'); else ws.close(1008,'Signed out.');
+    } catch { /* already closed */ }
+    const refusal=this.art.refusal();
+    await this.ctx.storage.deleteAll();
+    this.game=null;this.channel='';this.revision=0;this.generation=1;this.projections.clear();this.operatorPendingRevision=0;
+    this.viewerMinute={at:0,counts:new Map()};this.pilotState={lease:null,rates:{},chatConnected:false};
+    this.open();
+    this.pilotState={...this.pilotState,connectionRevision,erased:true};this.writePilot();
+    if(refusal) this.art.purge(refusal,Date.now());
+    await this.loadCards();
+    return json({ok:true});
   }
   private library(): CardLibrary {
     return new CardLibrary({ read: async () => this.store.cardLibrary(), write: async (body) => this.store.saveCardLibrary(body) },
@@ -331,7 +363,7 @@ export class ChannelRoom extends DurableObject<Env> {
     if(input.removePacks) {
       // A fresh library reads the now-empty row, so rounds return to the built-in deck.
       this.cards=this.library();
-      try { await this.cards.load(); this.cardsLoaded=true; } catch { this.cardsLoaded=false; }
+      await this.loadCards();
     }
     // Viewers holding the old card drop its image; the signed URLs already stopped working.
     this.projections.clear(); this.broadcast(true);
@@ -618,10 +650,13 @@ export class ChannelRoom extends DurableObject<Env> {
   }
   private async fetchRequest(request: Request): Promise<Response> {
     const internalPath=new URL(request.url).pathname;
+    // Deleting works while the pilot is stopped, like moderation.
+    if(this.pilot() && internalPath==='/internal/erase') return this.erase(request);
     if((this.pilot() || this.env.EDGE_OPERATOR_KEY) && ['/internal/operator','/internal/operator-status'].includes(internalPath)) return this.operatorRoom(request,internalPath);
     // Moderation works while the pilot is stopped.
     if(this.pilot() && internalPath==='/internal/operator-card-art') return this.operatorArt(request);
     if(this.operatorBlocked()) return json({error:'The pilot is stopped.',code:'pilot_stopped'},503);
+    if(this.pilotState.erased && internalPath!=='/internal/control') return json({error:'Channel not connected.'},409);
     if (this.pilot() && (internalPath==='/internal/card-art' || internalPath.startsWith('/internal/card-art/'))) return this.artRoute(request,internalPath);
     if (this.pilot() && internalPath.startsWith('/internal/cards')) return this.cardRoute(request,internalPath);
     if (this.pilot() && internalPath.startsWith('/internal/')) return this.internal(request,internalPath);
@@ -880,6 +915,8 @@ export class ChannelRoom extends DurableObject<Env> {
     }
     if(typeof input.enabled!=='boolean' || !Number.isSafeInteger(input.revision) || Number(input.revision)<1) return json({error:'Invalid operator state.'},400);
     const revision=Number(input.revision);
+    // An erased room is shut already. Its next channel signs in while the pilot runs, and must not find an old stop here.
+    if(this.pilotState.erased) return json({ok:true});
     if(revision<=(this.pilotState.operator?.revision??0) || revision<this.operatorPendingRevision) return json({ok:true});
     // Record a durable barrier before the larger game checkpoint. If that
     // checkpoint fails, socket close/alarm callbacks and reconstruction must
@@ -938,7 +975,7 @@ export class ChannelRoom extends DurableObject<Env> {
         // Control repeats its latest committed status during bootstrap. An old
         // delayed push or duplicate must not pause a newly reconnected game.
         if(Number(data.connectionRevision)<=(pilot.connectionRevision??0)) return json({ok:true});
-        pilot.connectionRevision=Number(data.connectionRevision);
+        pilot.connectionRevision=Number(data.connectionRevision);delete pilot.erased;
         pilot.chatConnected=data.status==='connected';
         candidate.connection={status:pilot.chatConnected?'connected':'offline',detail:pilot.chatConnected?'Twitch chat connected.':'Twitch chat disconnected. Reconnect before playing.'};
         if(!pilot.chatConnected) {pilot.lease=null;candidate.mic='off';candidate.pauseIfActive();}

@@ -96,6 +96,11 @@ export class RoomArt {
     const { uploads, reason } = this.sql.exec<{ uploads: string; reason: string | null }>('SELECT uploads,reason FROM card_art_state WHERE id=1').one();
     return uploads === 'refused' ? 'refused' : reason === null ? undecided : 'allowed';
   }
+  /** Why the operator refuses this channel's images, if they do. */
+  refusal(): string | null {
+    const { uploads, reason } = this.sql.exec<{ uploads: string; reason: string | null }>('SELECT uploads,reason FROM card_art_state WHERE id=1').one();
+    return uploads === 'refused' ? reason : null;
+  }
   status(undecided?: ArtUploads) { const { n, total } = this.usage(); return { images: n, bytes: total, uploads: this.uploads(undecided) }; }
   canAttach(owner: string, id: string): boolean {
     const row = this.row(id);

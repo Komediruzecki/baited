@@ -1444,8 +1444,8 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
           ) : modal === 'delete' ? (
             <>
               <p>
-                Your settings, scores, participation records, and Twitch authorization will be
-                removed. Shared links will stop working.
+                This deletes your settings, scores, participation records, card packs, images and
+                Twitch authorization. Your shared links stop working. You can’t undo it.
               </p>
               <div className="modal-actions">
                 <Button className="text" onClick={() => setModal('')}>
@@ -2071,13 +2071,13 @@ function Setup({
           <h3>Your game data</h3>
           <p className="muted">
             {isEdgeRuntime()
-              ? 'Audio stays in your browser. Round state, scores and selected chat clues are stored on the server. Award clues expire after the review window. Contact hello@irchiinnuss.com to remove your pilot data.'
+              ? 'Audio stays in your browser. Your settings, scores, card packs and images are stored on the server. Chat clues kept for awards expire after the review window.'
               : 'baited stores settings, scores, participation and award counts. Recent chat hints stay in memory for award review, then clear ten minutes after the round. Chat text, audio and transcripts are never written to disk.'}
           </p>
         </div>
-        {!isEdgeRuntime() && <Button className="danger-outline" onClick={onDelete}>
+        <Button className="danger-outline" onClick={onDelete}>
           <Trash2 size={16} /> Delete my data
-        </Button>}
+        </Button>
       </section>
     </div>
   );
@@ -2357,11 +2357,12 @@ function Privacy() {
         <h2>Who sees the card</h2>
         <p>Twitch identifies Extension viewers. The broadcaster and OBS receive a hidden card during the round; viewers receive the secret word. OBS links are private, read-only capabilities. Do not share one outside your streaming setup.</p>
         <h2>Your card packs</h2>
-        <p>Card packs you save in Studio keep their words, off-limits words, spellings and chosen images with your channel’s game room. Archiving a pack takes it out of play. To delete your packs, or to report a card someone saw in a round, write to the address above.</p>
+        <p>Card packs you save in Studio keep their words, off-limits words, spellings and chosen images with your channel’s game room. Archiving a pack takes it out of play. Deleting your data removes every pack. To report a card someone saw in a round, write to the address above.</p>
         <h2>Card images</h2>
         <p>Studio checks each image on your device before it uploads: an image model runs in your browser and refuses sexual imagery. The game server keeps the fitted PNG (up to 512 px and 1 MB) with your channel’s game room, up to 200 images and 40 MB per channel. Viewers see a card’s image during its round and in that round’s result, through a link that works for that round only. Checks can miss content. To report an image, write to the address above with the channel name and roughly when you saw it. We remove images that break the rules, and a channel that posts them can lose image uploads and its place in the pilot.</p>
         <h2>Sign-in and removal</h2>
-        <p>Studio uses an essential session cookie. Twitch authorization is encrypted on the server. Baited adds no advertising cookies. You can sign out, revoke Baited in Twitch settings, or contact the address above to remove your pilot data.</p>
+        <p>Studio uses an essential session cookie. Twitch authorization is encrypted on the server. Baited adds no advertising cookies. You can sign out, or revoke Baited in Twitch settings.</p>
+        <p>In Studio, choose <strong>Stream setup → Delete my data</strong> to delete your settings, scores, card packs, images and Twitch authorization. If we have switched off images or Baited for your channel, that decision stays. Our host, Cloudflare, can hold recovery copies for up to 30 more days.</p>
       </main>
     </div>
   );
