@@ -39,7 +39,23 @@ jobs:
     env:
       TARGET: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/bait-v')) && 'prod' || 'dev' }}
       SITE_ORIGIN: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/bait-v')) && 'https://baited.maff.app' || 'https://dev.baited.maff.app' }}
+      # The legal pages print these (packages/landing/scripts/company-details.mjs). This repository and its
+      # logs are public, and GitHub masks a secret where it would print a variable.
+      PUBLIC_COMPANY_NAME: ${{ secrets.PUBLIC_COMPANY_NAME }}
+      PUBLIC_COMPANY_STREET: ${{ secrets.PUBLIC_COMPANY_STREET }}
+      PUBLIC_COMPANY_CITY: ${{ secrets.PUBLIC_COMPANY_CITY }}
+      PUBLIC_COMPANY_COUNTRY: ${{ secrets.PUBLIC_COMPANY_COUNTRY }}
+      PUBLIC_COMPANY_MBO: ${{ secrets.PUBLIC_COMPANY_MBO }}
+      PUBLIC_COMPANY_REGISTER: ${{ secrets.PUBLIC_COMPANY_REGISTER }}
+      PUBLIC_COMPANY_VAT: ${{ secrets.PUBLIC_COMPANY_VAT }}
     steps:
+      # The build stops when some are missing. With none at all it would publish a link instead.
+      - name: Require the company details
+        run: |
+          test -n "$PUBLIC_COMPANY_NAME" || {
+            echo '::error::The PUBLIC_COMPANY_* repository secrets are missing, see docs/landing-deployment.md'
+            exit 1
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

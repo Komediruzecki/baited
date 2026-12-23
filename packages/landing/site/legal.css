@@ -101,6 +101,23 @@ p {
 .legal-main a {
   overflow-wrap: anywhere;
 }
+.legal-company {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.legal-company > div {
+  display: grid;
+  grid-template-columns: 12rem minmax(0, 1fr);
+  gap: 2px 20px;
+}
+.legal-company dt {
+  color: #bcb4c8;
+  font-size: 0.88rem;
+}
+.legal-company dd {
+  margin: 0;
+}
 .legal-footer {
   display: flex;
   flex-wrap: wrap;
@@ -134,6 +151,9 @@ p {
   }
   .legal-main {
     padding-top: 32px;
+  }
+  .legal-company > div {
+    grid-template-columns: minmax(0, 1fr);
   }
   h1 {
     font-size: 2.5rem;
