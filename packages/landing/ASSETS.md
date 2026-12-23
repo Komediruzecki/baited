@@ -39,6 +39,7 @@ Every interface icon is original pixel art drawn for this landing on a small gri
 
 - `site/assets/irchiinnuss-wordmark.svg`: originally the upstream brand wordmark; the copied SVG is self-contained.
 - `site/assets/irchiinnuss-mark.svg`: preserved from the previous landing package, currently unused by v2.
+- `design/irch-badge.svg` and `site/irch-badge.js`: the IRCHIINNUSS Design badge, copied unchanged from [design.irchiinnuss.com/badge](https://design.irchiinnuss.com/badge) on 23 December 2026 (`test/irch-badge.test.mjs` holds both hashes). The four footers draw it inline without its title and style attributes, because the site's content policy blocks those attributes; `site/irch-badge.css` sets its size.
 
 ## Hero film: the trailer
 

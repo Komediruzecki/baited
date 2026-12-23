@@ -251,6 +251,13 @@
   place-items: center;
   padding: clamp(20px, 4svh, 48px) 0;
 }
+/* The studio's badge shares that row, at the left under the trademark lines. */
+.footer-band > * {
+  grid-area: 1 / 1;
+}
+.footer-band .irch-badge {
+  justify-self: start;
+}
 .site-footer .footer-watch {
   --btn-h: 52px;
   --px-bg: transparent;
@@ -344,6 +351,13 @@
   }
   .footer-meta {
     max-width: 320px;
+  }
+  .footer-band {
+    gap: 24px;
+  }
+  .footer-band .irch-badge {
+    grid-row: 2;
+    justify-self: center;
   }
   /* Phones show six rows. */
   .footer-mark {
