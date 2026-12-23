@@ -2353,7 +2353,7 @@ function Privacy() {
         <h2>Your microphone</h2>
         <p>Microphone access is optional. Moonshine recognizes speech in your browser. Audio stays on your device. Final text, word timing and timing counters reach the game server so it can check a possible catch. A detected catch confirms after 15 seconds unless the streamer rejects it. A mistaken win can be reversed.</p>
         <h2>Your game and chat</h2>
-        <p>The server stores round state, settings, scores and participation. A limited set of recent chat clues is kept for award review and expires after that review window. Twitch delivers channel chat to the game after the streamer connects their account.</p>
+        <p>The server stores round state, settings, scores and participation, and how long a channel’s chat is connected each month. A limited set of recent chat clues is kept for award review and expires after that review window. Twitch delivers channel chat to the game after the streamer connects their account.</p>
         <h2>Who sees the card</h2>
         <p>Twitch identifies Extension viewers. The broadcaster and OBS receive a hidden card during the round; viewers receive the secret word. OBS links are private, read-only capabilities. Do not share one outside your streaming setup.</p>
         <h2>Your card packs</h2>

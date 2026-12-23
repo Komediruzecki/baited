@@ -111,7 +111,7 @@ The pilot has observability disabled and no Containers, D1, Queues, Workers AI, 
 
 Cloudflare can stop usage-based billing at an amount the account owner sets, with separate limits for Workers and for Durable Objects ([Workers](https://developers.cloudflare.com/workers/platform/spend-management/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/spend-management/), read 22 December 2026). At the limit, new requests, SQL operations and new alarms are blocked until the next billing period or a higher limit. Stored data is excluded, and the invoice can still end slightly over.
 
-A limit covers every application on the account that uses the product, not only Baited. `EDGE_MONTHLY_STREAM_HOURS` is there so Baited stops first.
+A limit covers every application on the account that uses the product, not only Baited. `EDGE_MONTHLY_STREAM_HOURS` is there so Baited stops first: used-up hours end running games within the hour, too.
 
 ### Measured per action
 

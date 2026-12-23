@@ -631,6 +631,19 @@ test('a viewer still gets in after hundreds of others came and went in the same 
   } finally { await mf.dispose(); }
 });
 
+test('the room can say when its last round started', {timeout:15_000}, async () => {
+  const {mf, stub} = await runtime();
+  try {
+    const at=Date.now(); await stub.freezeAtFixture(at);
+    const lastRound=async () => ((await (await (stub as unknown as {fetch(url:string,init:RequestInit):Promise<Response>}).fetch('https://room.internal/internal/operator-status',
+      {method:'POST',body:JSON.stringify({channelId:'123'})})).json()) as {roundAt:number|null}).roundAt;
+    assert.equal(await lastRound(),null);
+    const ws=await start(mf); assert.equal(await lastRound(),at);
+    const live=await state(mf),round=live.room.round!; await send(mf,{type:'pause',roundId:round.id,epoch:round.epoch},live.revision); await stub.freezeAtFixture(at+600_000);
+    assert.equal(await lastRound(),at,'a paused round is not a new one'); ws.close(1000);
+  } finally { await mf.dispose(); }
+});
+
 test('joining writes nothing for a viewer, and one viewer can join twelve times a minute', {timeout:20_000}, async () => {
   const {mf, stub} = await runtime();
   try {

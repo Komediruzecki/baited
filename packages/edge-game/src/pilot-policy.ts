@@ -12,11 +12,15 @@ export interface PilotEnv {
   EDGE_CARD_IMAGES?: string;
   /** Channels with Twitch chat connected at the same time. Defaults to the channel limit. */
   EDGE_MAX_LIVE_CHANNELS?: string;
-  /** Connected hours per calendar month (UTC) before new games wait for the next month. 0 is no limit. */
+  /** Connected hours per calendar month (UTC), across every channel, before games wait for the next month. 0 is no limit. */
   EDGE_MONTHLY_STREAM_HOURS?: string;
+  /** How many of those hours one channel can use. 0 is no limit. */
+  EDGE_CHANNEL_MONTHLY_HOURS?: string;
   EDGE_PUBLIC_ORIGIN?: string;
   EDGE_PILOT_SECRET_B64?: string;
 }
+/** Like `setting`, where 0 (the default) is no limit. */
+const hours = (value: string | undefined, max: number) => value === '0' ? 0 : setting(value, 0, max);
 function setting(value: string | undefined, fallback: number, max: number): number {
   if (value === undefined || value === '') return fallback;
   if (!/^[1-9]\d*$/.test(value) || Number(value) > max) throw new Error('Invalid pilot limit.');
@@ -38,7 +42,8 @@ export function pilotLimits(env: PilotEnv) {
   return {
     channels,
     liveChannels: setting(env.EDGE_MAX_LIVE_CHANNELS, channels, 50),
-    monthlyHours: env.EDGE_MONTHLY_STREAM_HOURS === '0' ? 0 : setting(env.EDGE_MONTHLY_STREAM_HOURS, 0, 100_000),
+    monthlyHours: hours(env.EDGE_MONTHLY_STREAM_HOURS, 100_000),
+    channelHours: hours(env.EDGE_CHANNEL_MONTHLY_HOURS, 744),
     participants: setting(env.EDGE_MAX_PARTICIPANTS, 100, 100),
     viewerSockets: setting(env.EDGE_MAX_VIEWER_SOCKETS, 100, 500),
     chatPerMinute: setting(env.EDGE_CHAT_EVENTS_PER_MINUTE, 600, 1200),

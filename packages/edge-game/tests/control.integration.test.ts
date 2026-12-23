@@ -144,7 +144,7 @@ export class FixtureControl extends TwitchControl {
     if(kind && this.holdProvider===kind){this.holdProvider='';this.heldProvider=kind;await new Promise(resolve=>{this.releaseProvider=resolve});this.releaseProvider=null;this.heldProvider='';}
     const users={komediruzecki7:['123','komediruzecki7'],lakeeko:['456','lakeeko'],yahwehwastaken:['789','yahwehwastaken'],outsider:['987','outsider'],renamed:['987','outsider_renamed'],bot:['999','baity_bot'],wrongclient:['123','komediruzecki7'],missingscope:['123','komediruzecki7']};
     if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/token') {
-      const params=new URLSearchParams(init.body);const code=params.get('code')||'komediruzecki7';
+      const params=new URLSearchParams(init.body);const code=params.get('code')||(params.get('refresh_token')||'').split('fixture-refresh:')[1]||'komediruzecki7';
       return Response.json({access_token:params.get('grant_type')==='client_credentials'?'fixture-app':'fixture-access:'+code,refresh_token:'fixture-refresh:'+code,expires_in:7200,scope:['user:read:chat','user:bot','channel:bot']});
     }
     if(url.origin==='https://id.twitch.tv' && url.pathname==='/oauth2/revoke') return new Response(null,{status:200});
@@ -175,12 +175,12 @@ export class FixtureControl extends TwitchControl {
   }
 }
 export class FixtureRoom extends DurableObject {
-  failControl=false;failChat=false;failErase=false;holdPath='';releaseRoom=null;draftCurrent=true;calls=[];
+  roundAt=undefined;failControl=false;failChat=false;failErase=false;holdPath='';releaseRoom=null;draftCurrent=true;calls=[];
   constructor(ctx,env) {super(ctx,env);ctx.blockConcurrencyWhile(async()=>{this.calls=await ctx.storage.get('calls')||[];});}
   async fetch(request) {
     const url=new URL(request.url),calls=this.calls;
     if(url.pathname==='/__fixture/calls') return Response.json(calls);
-    if(url.pathname==='/__fixture/config') {this.failControl=url.searchParams.get('fail')==='true';this.failChat=url.searchParams.get('fail')==='chat';this.failErase=url.searchParams.get('fail')==='erase';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
+    if(url.pathname==='/__fixture/config') {const round=url.searchParams.get('round');if(round)this.roundAt=round==='never'?null:Number(round);this.failControl=url.searchParams.get('fail')==='true';this.failChat=url.searchParams.get('fail')==='chat';this.failErase=url.searchParams.get('fail')==='erase';this.holdPath=url.searchParams.get('hold')||'';this.draftCurrent=url.searchParams.get('draft')!=='stale';return Response.json({ok:true});}
     if(url.pathname==='/__fixture/release') {this.releaseRoom?.();this.releaseRoom=null;return Response.json({ok:true});}
     if(url.pathname==='/__fixture/connection') return Response.json({connected:await this.ctx.storage.get('connected')||false});
     const body=await request.json();calls.push({path:url.pathname,body});await this.ctx.storage.put('calls',calls);
@@ -188,6 +188,7 @@ export class FixtureRoom extends DurableObject {
     if(url.pathname==='/internal/control' && this.failControl)return new Response(null,{status:503});
     if(url.pathname==='/internal/twitch-chat' && this.failChat)return new Response(null,{status:503});
     if(url.pathname==='/internal/erase' && this.failErase)return new Response(null,{status:503});
+    if(url.pathname==='/internal/operator-status') return Response.json({ok:true,roundAt:this.roundAt});
     if(url.pathname==='/internal/voice-draft-current') return Response.json({current:this.draftCurrent});
     if(body.type==='connection' && body.connectionRevision>(await this.ctx.storage.get('connectionRevision')||0))
       await this.ctx.storage.put({connected:body.status==='connected',connectionRevision:body.connectionRevision});
@@ -402,7 +403,7 @@ test('a reserved channel connects when every place is taken', async () => {
   } finally { await f.mf.dispose(); }
 });
 
-test('used-up monthly hours stop new games, keep running ones and restart with the month', async () => {
+test('used-up monthly hours stop new games, leave running ones to the hourly check and restart with the month', async () => {
   const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'reserved_only', EDGE_MONTHLY_STREAM_HOURS: '1' });
   try {
     const clock = (value: string) => f.request(`/__fixture/clock?at=${Date.parse(value)}`);
@@ -421,6 +422,75 @@ test('used-up monthly hours stop new games, keep running ones and restart with t
     state = await f.request('/__fixture/state').then((r) => r.json()) as any;
     assert.equal(state.usage.month, '2027-02'); assert.ok(state.usage.ms <= 5 * 60_000 * state.usage.live, `${state.usage.ms} ms counted`);
     assert.equal((await studioOf(f, running.cookie)).channelId, '123');
+  } finally { await f.mf.dispose(); }
+});
+
+/** Channels that play with an open Studio, on a clock that starts at a fixed time in the future, where no alarm rings by itself. */
+async function played(bindings: Record<string, string>) {
+  const f = await fixture({ EDGE_ADMISSION: 'open', EDGE_CHANNEL_LOGIN_ALLOWLIST: 'lakeeko', EDGE_MAX_LIVE_CHANNELS: '5', ...bindings });
+  const start = Date.parse('2027-03-10T18:00:00Z'), studios: string[] = [];
+  const at = (minutes: number) => start + minutes * 60_000;
+  const clock = (minutes: number) => f.request(`/__fixture/clock?at=${at(minutes)}`);
+  const channel = async (id: string) => ((await f.request('/__fixture/state').then((r) => r.json()) as any).channels[id]);
+  /** Twitch confirms one subscription at a time. */
+  const connect = async () => { for (let i = 0; i < 5; i++) await f.request('/__fixture/flush'); };
+  await clock(0);
+  return { ...f, clock, channel,
+    round: (id: string, minutes: number | 'never') => f.request(`/__fixture/room-config/${id}?round=${minutes === 'never' ? minutes : at(minutes)}`),
+    join: async (code?: string) => { const { cookie } = await login(f, code); studios.push(cookie); await connect(); return cookie; }, connect,
+    /** The hourly check of every channel that is due, with each Studio still open. */
+    hourly: async (minutes: number) => { await clock(minutes); for (const cookie of studios) await studioOf(f, cookie); await f.request('/__fixture/run-alarm'); } };
+}
+
+test('an hour without a round turns chat off, and one click brings it back', async () => {
+  const f = await played({});
+  try {
+    const idle = await f.join(); await f.join('outsider'); await f.join('lakeeko');
+    await f.round('123', 'never'); await f.round('987', 20); await f.round('456', 'never');
+    await f.hourly(61);
+    assert.deepEqual([(await f.channel('123')).chatWanted, (await f.channel('123')).hold], [false, 'unused']);
+    assert.equal((await f.channel('987')).connectionConnected, true, 'a round 41 minutes ago is play');
+    assert.equal((await f.channel('456')).connectionConnected, true, 'a listed channel stays ready');
+    assert.equal((await studioOf(f, idle)).hold, 'unused');
+    await f.connect(); assert.equal((await setChat(f, idle, true)).status, 200);
+    await f.connect(); await f.hourly(122);
+    assert.equal((await f.channel('123')).chatWanted, false, 'and again an hour later');
+    assert.equal((await f.channel('987')).hold, 'unused', 'its last round is 102 minutes old');
+  } finally { await f.mf.dispose(); }
+});
+
+test('a room that cannot say when it last played keeps its chat', async () => {
+  const f = await played({});
+  try { await f.join(); await f.hourly(61); assert.equal((await f.channel('123')).connectionConnected, true); } finally { await f.mf.dispose(); }
+});
+
+test('used-up monthly hours stop running games within the hour, except for listed channels', async () => {
+  const f = await played({ EDGE_MONTHLY_STREAM_HOURS: '1' });
+  try {
+    const cookie = await f.join(); await f.join('lakeeko'); await f.round('123', 60); await f.round('456', 60);
+    await f.hourly(61);
+    assert.deepEqual([(await f.channel('123')).chatWanted, (await f.channel('123')).hold], [false, 'month']);
+    assert.equal((await f.channel('456')).connectionConnected, true);
+    await f.connect(); const refused = await setChat(f, cookie, true);
+    assert.equal(refused.status, 409); assert.equal((await refused.json() as any).code, 'month_full');
+  } finally { await f.mf.dispose(); }
+});
+
+test('one channel can use up only its own share of the month', async () => {
+  const f = await played({ EDGE_MONTHLY_STREAM_HOURS: '100', EDGE_CHANNEL_MONTHLY_HOURS: '2' });
+  try {
+    await f.join(); await f.clock(10); const other = await f.join('outsider');
+    await f.round('123', 60); await f.round('987', 60); await f.hourly(61);
+    assert.equal((await f.channel('123')).connectionConnected, true);
+    await f.round('123', 121); await f.round('987', 121); await f.hourly(122);
+    assert.deepEqual([(await f.channel('123')).chatWanted, (await f.channel('123')).hold], [false, 'share']);
+    assert.equal((await f.channel('987')).connectionConnected, true); assert.equal((await studioOf(f, other)).hold, undefined);
+    await f.connect(); const again = await f.join();
+    assert.equal((await studioOf(f, again)).hold, 'share', 'a new sign-in does not refill the share');
+    const refused = await setChat(f, again, true);
+    assert.equal(refused.status, 409); assert.match((await refused.json() as any).error, /^This channel’s play time for the month is used up/);
+    await f.request(`/__fixture/clock?at=${Date.parse('2027-04-01T00:01:00Z')}`); const april = await f.join();
+    assert.equal((await f.channel('123')).connectionConnected, true, 'April starts with a full share'); assert.equal((await studioOf(f, april)).hold, undefined);
   } finally { await f.mf.dispose(); }
 });
 
@@ -1197,12 +1267,15 @@ test('an operator block ends sessions and chat, survives a rename and lifts on r
 test('the operator deletes a channel on request, and a block outlives the deletion', async () => {
   const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY, EDGE_ADMISSION: 'open' });
   try {
-    await login(f, 'outsider'); await login(f, 'lakeeko');
+    const flush = async () => { for (let i = 0; i < 5; i++) await f.request('/__fixture/flush'); };
+    await login(f, 'outsider'); await flush(); await login(f, 'lakeeko');
+    assert.equal(((await f.request('/__fixture/state').then((r) => r.json())) as any).channels['987'].usage.live, 1);
     const act = async (channel: string, action: string) => await f.request('/api/operator/channel', operatorChannel({ login: channel, action, reason: 'Asked by email' })).then((r) => r.json());
     assert.deepEqual(await act('lakeeko', 'delete'), { login: 'lakeeko', deleted: true });
-    await act('outsider', 'block'); assert.deepEqual(await act('outsider', 'delete'), { login: 'outsider', deleted: true });
+    await act('outsider', 'block'); await flush(); assert.deepEqual(await act('outsider', 'delete'), { login: 'outsider', deleted: true });
     const { channels } = await f.request('/__fixture/state').then((r) => r.json()) as any;
     assert.deepEqual(Object.keys(channels), ['987']); assert.equal(channels['987'].credentials, undefined); assert.equal(channels['987'].deleting, undefined);
+    assert.equal(channels['987'].usage, undefined, 'only the block stays');
     for (const id of ['987', '456']) assert.ok((await f.request(`/__fixture/room/${id}`).then((r) => r.json()) as any[]).some((call) => call.path === '/internal/erase'), id);
     assert.equal((await login(f, 'outsider')).callback.headers.get('x-baited-error'), 'blocked');
     assert.equal((await login(f, 'lakeeko')).callback.status, 302);
