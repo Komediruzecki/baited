@@ -89,7 +89,7 @@ Once enabled, merging landing changes or their deployment inputs into `main` dep
 The former `bait.maff.app` and `dev.bait.maff.app` domains remain attached to the same Workers as redirect aliases. GET and HEAD requests receive a permanent 308 redirect to their matching `baited` hostname, preserving the path and query. Redirect destinations always use fixed HTTPS origins; production rejects other hostnames. The development proof selector recognizes only the new development hostname and local loopback hosts.
 
 
-For an authorized recovery, the package scripts are `deploy:dev` and `deploy:prod`. Local credentials must come through Proton Pass. No credential values belong in this package.
+For an authorized recovery, the package scripts are `deploy:dev` and `deploy:prod`. Both stop without the [company details](../../docs/landing-deployment.md#credentials) in the environment; re-running the release's workflow has them. Local credentials must come through Proton Pass. No credential values belong in this package.
 
 The Worker accepts GET and HEAD, serves only the configured environments, and applies a self-only content policy. Development remains `noindex, nofollow`; that discourages indexing but is not access control. An unset environment or mismatched production host returns 404. Successful production responses are indexable. This source version alone is not evidence of a deployment or a published tag.
 

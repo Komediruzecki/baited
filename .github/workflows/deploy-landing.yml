@@ -49,13 +49,6 @@ jobs:
       PUBLIC_COMPANY_REGISTER: ${{ secrets.PUBLIC_COMPANY_REGISTER }}
       PUBLIC_COMPANY_VAT: ${{ secrets.PUBLIC_COMPANY_VAT }}
     steps:
-      # The build stops when some are missing. With none at all it would publish a link instead.
-      - name: Require the company details
-        run: |
-          test -n "$PUBLIC_COMPANY_NAME" || {
-            echo '::error::The PUBLIC_COMPANY_* repository secrets are missing, see docs/landing-deployment.md'
-            exit 1
-          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -85,6 +78,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      - name: Require the company details
+        run: node packages/landing/scripts/company-details.mjs
       - run: npm install --global pnpm@10.34.3
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --filter '@baited/landing...' --filter '@baited/app...'
