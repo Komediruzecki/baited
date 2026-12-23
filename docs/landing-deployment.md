@@ -15,7 +15,7 @@ gh secret list --repo Komediruzecki/baited
 
 The second command lists metadata only. The helper sends values through stdin, never command arguments, and does not enable deployment. Verify the token can manage the existing Workers in the specified account. Never copy credentials into source, logs, ZIP files or the personal planning hub.
 
-The legal pages also print who runs Baited: registered name, address, register entry and VAT number. They come from seven more secrets, `PUBLIC_COMPANY_NAME`, `_STREET`, `_CITY`, `_COUNTRY`, `_MBO`, `_REGISTER` and `_VAT`, and the deploy stops without them. The owner's `sync-company-facts.py` in the private landings repository fills them; never write the values here. Local and pull request builds have none, so their legal pages link to the company's own page instead.
+The legal pages also print who runs Baited: registered name, address, register entry and VAT number. They come from seven more secrets, `PUBLIC_COMPANY_NAME`, `_STREET`, `_CITY`, `_COUNTRY`, `_MBO`, `_REGISTER` and `_VAT`, and every deploy stops without them, also a local one. The owner's `sync-company-facts.py` in the private landings repository fills them (`--github`) and prints them for a local recovery (`--print`); never write the values here. Local and pull request builds have none, so their legal pages link to the company's own page instead.
 
 ## Transfer deployment control once
 

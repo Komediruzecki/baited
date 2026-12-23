@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { COMPANY_KEYS, installCompanyDetails } from '../scripts/company-details.mjs'
 
 // Every value here is invented. The real ones are in this repository's Actions secrets.
@@ -63,8 +65,24 @@ test('a legal page without a place for the details stops the build', async (t) =
   }
 })
 
-test('the deploy reads every detail from the secrets', async () => {
+test('the check before a deploy passes only with every detail, and prints no value', () => {
+  const check = (env) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/company-details.mjs', import.meta.url))], { env, encoding: 'utf8' })
+  const complete = check(company)
+  assert.deepEqual([complete.status, complete.stdout, complete.stderr], [0, '', ''])
+  assert.equal(check({}).status, 1)
+  assert.match(check({}).stderr, new RegExp(COMPANY_KEYS.join(', ')))
+  const partial = check({ ...company, PUBLIC_COMPANY_CITY: ' ' })
+  assert.equal(partial.status, 1)
+  assert.match(partial.stderr, /Missing: PUBLIC_COMPANY_CITY\b/)
+  for (const value of Object.values(company)) assert.ok(!partial.stderr.includes(value))
+})
+
+test('every way to deploy runs that check first, and the workflow passes it the secrets', async () => {
+  const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const name of ['deploy:dev', 'deploy:prod']) assert.match(scripts[name], /^node scripts\/company-details\.mjs && wrangler deploy /, name)
   const workflow = await readFile(new URL('../../../.github/workflows/deploy-landing.yml', import.meta.url), 'utf8')
+  const check = workflow.indexOf('run: node packages/landing/scripts/company-details.mjs\n')
+  assert.ok(check > workflow.indexOf('uses: actions/checkout@') && check < workflow.indexOf('uses: cloudflare/wrangler-action@'))
   assert.deepEqual([...COMPANY_KEYS].sort(), Object.keys(company).sort())
   for (const key of COMPANY_KEYS) assert.ok(workflow.includes(`${key}: \${{ secrets.${key} }}`), key)
 })

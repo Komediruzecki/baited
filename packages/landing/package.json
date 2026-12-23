@@ -10,8 +10,8 @@
     "check": "tsc --noEmit",
     "test:run": "node --experimental-strip-types --test test/*.test.mjs",
     "test:browser": "playwright test",
-    "deploy:dev": "wrangler deploy --env dev",
-    "deploy:prod": "wrangler deploy --env prod",
+    "deploy:dev": "node scripts/company-details.mjs && wrangler deploy --env dev",
+    "deploy:prod": "node scripts/company-details.mjs && wrangler deploy --env prod",
     "deploy:dry-run": "wrangler deploy --env dev --dry-run",
     "deploy:dry-run:prod": "wrangler deploy --env prod --dry-run"
   },
