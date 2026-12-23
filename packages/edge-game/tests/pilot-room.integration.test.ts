@@ -621,6 +621,29 @@ test('configured participant and viewer socket caps are enforced while keeping S
   } finally { await mf.dispose(); }
 });
 
+test('a viewer still gets in after hundreds of others came and went in the same minute', {timeout:40_000}, async () => {
+  const {mf, stub} = await runtime();
+  try {
+    await stub.freezeAtFixture(Date.now()); await connectedStudio(mf);
+    const viewer=async (index:number) => connectedStudio(mf,'viewer',await fixtureToken(mf,'viewer',{opaque_user_id:`U${10_000+index}`,user_id:String(10_000+index)}));
+    for(let first=0;first<520;first+=40) for(const ws of await Promise.all(Array.from({length:40},(_,index) => viewer(first+index)))) ws.close(1000);
+    (await viewer(600)).close(1000);
+  } finally { await mf.dispose(); }
+});
+
+test('joining writes nothing for a viewer, and one viewer can join twelve times a minute', {timeout:20_000}, async () => {
+  const {mf, stub} = await runtime();
+  try {
+    await stub.freezeAtFixture(Date.now()); await connectedStudio(mf);
+    const before=(await stub.inspectFixture()).sqlChanges;
+    for(let join=0;join<12;join++) (await connectedStudio(mf,'viewer')).close(1000);
+    assert.equal((await stub.inspectFixture()).sqlChanges,before);
+    const response=await mf.dispatchFetch(await endpoint(mf,'socket'),{headers:{origin:ORIGIN,upgrade:'websocket','sec-websocket-protocol':`baited.v1, baited.auth.${await fixtureToken(mf,'viewer')}`}});
+    const refusal=new Promise<number>(resolve => response.webSocket!.addEventListener('close',event => resolve(event.code)));
+    response.webSocket!.accept(); assert.equal(await refusal,4429);
+  } finally { await mf.dispose(); }
+});
+
 test('pilot refreshes same-identity credentials but rejects expired tokens and non-schema refresh fields', {timeout:15_000}, async () => {
   const {mf, stub} = await runtime();
   try {

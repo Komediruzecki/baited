@@ -33,7 +33,7 @@ export function pilotLimits(env: PilotEnv) {
     liveChannels: setting(env.EDGE_MAX_LIVE_CHANNELS, channels, 50),
     monthlyHours: env.EDGE_MONTHLY_STREAM_HOURS === '0' ? 0 : setting(env.EDGE_MONTHLY_STREAM_HOURS, 0, 100_000),
     participants: setting(env.EDGE_MAX_PARTICIPANTS, 100, 100),
-    viewerSockets: setting(env.EDGE_MAX_VIEWER_SOCKETS, 100, 200),
+    viewerSockets: setting(env.EDGE_MAX_VIEWER_SOCKETS, 100, 500),
     chatPerMinute: setting(env.EDGE_CHAT_EVENTS_PER_MINUTE, 600, 1200),
     controlsPerMinute: 120,
     joinsPerMinute: 120,

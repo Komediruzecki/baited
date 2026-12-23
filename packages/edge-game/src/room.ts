@@ -60,12 +60,28 @@ export class ChannelRoom extends DurableObject<Env> {
   private takeRate(state: PilotState, key:string, max:number): boolean {
     const at=Math.floor(this.now/60_000)*60_000;
     for(const [name,bucket] of Object.entries(state.rates)) if(bucket.at!==at) delete state.rates[name];
-    if(!state.rates[key] && Object.keys(state.rates).length>=(key.includes(':viewer:')?512:1024)) return false;
+    if(!state.rates[key] && Object.keys(state.rates).length>=1024) return false;
     const bucket=state.rates[key]?.at===at ? state.rates[key]! : {at,n:0};
     if (bucket.n>=max) return false;
     bucket.n++;state.rates[key]=bucket;return true;
   }
   private actorRate(identity:AuthIdentity, kind:string) { return `${kind}:${identity.role}:${identity.subject}`; }
+  private viewerMinute={at:0,counts:new Map<string,number>()};
+  /** Counts a join or a refresh against its minute. Viewers count in memory: saving one row each adds up with 500 of them. */
+  private admitActor(identity:AuthIdentity, kind:'join'|'state', max:number): boolean {
+    const key=this.actorRate(identity,kind);
+    if(identity.role==='viewer') {
+      const at=Math.floor(this.now/60_000);
+      if(this.viewerMinute.at!==at) this.viewerMinute={at,counts:new Map()};
+      const {counts}=this.viewerMinute,n=counts.get(key)??0;
+      if(n>=max || (!n && counts.size>=10_000)) return false;
+      counts.set(key,n+1);return true;
+    }
+    const next=structuredClone(this.pilotState);
+    if(!this.takeRate(next,key,max)) return false;
+    this.ctx.storage.transactionSync(()=>this.writePilot(next));this.pilotState=next;
+    return true;
+  }
   private writePilot(state=this.pilotState) {
     this.ctx.storage.sql.exec('INSERT INTO pilot_state(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',JSON.stringify(state));
   }
@@ -620,7 +636,7 @@ export class ChannelRoom extends DurableObject<Env> {
     }
     try {
       if (path === '/state' && request.method === 'GET') {
-        if(this.pilot()) {const next=structuredClone(this.pilotState);if(!this.takeRate(next,this.actorRate(identity,'state'),pilotLimits(this.env).stateReadsPerMinute))return json({error:'Too many refreshes.'},429);this.ctx.storage.transactionSync(()=>this.writePilot(next));this.pilotState=next;}
+        if(this.pilot() && !this.admitActor(identity,'state',pilotLimits(this.env).stateReadsPerMinute)) return json({error:'Too many refreshes.'},429);
         await this.schedule(); this.now = Date.now();
         if (!identityIsCurrent(identity, identity.channelId, this.generation, this.now))
           return json({error:'Authorization expired. Reconnect.'},401);
@@ -641,11 +657,8 @@ export class ChannelRoom extends DurableObject<Env> {
         const max=this.pilot()?pilotLimits(this.env).viewerSockets+8:LIMITS.sockets;
         if ((this.pilot() && identity.role==='viewer' && sockets.filter(ws=>this.attachment(ws)?.identity.role==='viewer').length>=pilotLimits(this.env).viewerSockets) || sockets.length >= max || sockets.filter((ws) => this.attachment(ws)?.identity.subject === identity.subject).length >= LIMITS.socketsPerSubject)
           return json({error:'This test room has reached its connection limit.'},429);
-        if (this.pilot()) {
-          const next=structuredClone(this.pilotState);
-          if (!this.takeRate(next,this.actorRate(identity,'join'),identity.role==='viewer'?12:pilotLimits(this.env).joinsPerMinute)) return json({error:'Too many reconnects. Try again shortly.'},429);
-          this.ctx.storage.transactionSync(()=>this.writePilot(next));this.pilotState=next;
-        }
+        if (this.pilot() && !this.admitActor(identity,'join',identity.role==='viewer'?12:pilotLimits(this.env).joinsPerMinute))
+          return json({error:'Too many reconnects. Try again shortly.'},429);
         const pair = new WebSocketPair(); const [client,server] = Object.values(pair);
         const bound = {...identity,generation:this.generation};
         this.ctx.acceptWebSocket(server,[identity.role]);
@@ -741,7 +754,7 @@ export class ChannelRoom extends DurableObject<Env> {
         }
       }
       if (message === 'resync') {
-        if(this.pilot()) {const next=structuredClone(this.pilotState);if(!this.takeRate(next,this.actorRate(att.identity,'state'),pilotLimits(this.env).stateReadsPerMinute)){ws.close(1008,'Too many refreshes.');return;}this.ctx.storage.transactionSync(()=>this.writePilot(next));this.pilotState=next;}
+        if(this.pilot() && !this.admitActor(att.identity,'state',pilotLimits(this.env).stateReadsPerMinute)) {ws.close(1008,'Too many refreshes.');return;}
         ws.send(JSON.stringify({...this.snapshot(att.identity.role),...(att.identity.canControl?{socketId:att.socketId}:{})}));await this.schedule();return;}
       const command=commandSchema.parse(JSON.parse(message)); const hash=await fingerprint(JSON.stringify(command));
       await this.reconcile();

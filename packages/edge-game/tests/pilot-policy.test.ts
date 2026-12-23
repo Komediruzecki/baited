@@ -19,6 +19,8 @@ test('invalid admission settings fail closed', () => {
   assert.throws(() => admissionMode({ EDGE_ADMISSION: 'public' }), /Invalid pilot admission/);
   for (const value of ['0', '51', '2.5', '-1', 'all']) assert.throws(() => pilotLimits({ EDGE_MAX_LIVE_CHANNELS: value }), /Invalid pilot limit/, value);
   for (const value of ['1.5', '-1', '100001', 'none']) assert.throws(() => pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: value }), /Invalid pilot limit/, value);
+  assert.equal(pilotLimits({ EDGE_MAX_VIEWER_SOCKETS: '500' }).viewerSockets, 500);
+  assert.throws(() => pilotLimits({ EDGE_MAX_VIEWER_SOCKETS: '501' }), /Invalid pilot limit/);
 });
 
 test('open mode keeps the channel list as reserved places within the live limit', () => {
