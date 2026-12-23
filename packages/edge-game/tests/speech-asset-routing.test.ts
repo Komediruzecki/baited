@@ -30,6 +30,7 @@ test('every packaged application speech worker matches the pilot worker-first ro
     assert.ok(hashed.length, 'the selected Whisper-enabled build must contain its emitted worker');
     const root = await readdir(builtAssets!);
     assert.ok(root.includes('moonshine-worker.js'));
+    assert.equal(root.includes('404.html'), false, 'served as a plain file, it would skip the content policy of the gateway');
     for (const worker of ['/moonshine-worker.js', ...hashed.map((name) => `/assets/${name}`)])
       assert.ok(routed(worker), `built worker ${worker} would bypass its CSP and COEP`);
   });
