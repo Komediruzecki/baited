@@ -13,8 +13,8 @@ export const errorContent = Object.freeze({
   blocked: { code: 'CHANNEL OFF', title: 'This channel is benched.', detail: 'Baited is switched off for this Twitch channel. Write to us if that looks like a mistake.', action: 'Back to Studio' },
   full: { code: 'FULL HOUSE', title: 'Every seat is taken.', detail: 'Baited can’t take another channel right now. Try again a little later.', action: 'Try again' },
   cancelled: { code: 'SIGN-IN STOPPED', title: 'You folded early.', detail: 'The Twitch request was closed before you approved it. Baited needs that approval to read your chat.', action: 'Back to Studio' },
-  stopped: { code: 'PILOT PAUSED', title: 'Taking a breather.', detail: 'This pilot has been paused. Try again when the test reopens.', action: 'Try again' },
-  setup: { code: 'PILOT SETUP', title: 'The table isn’t ready.', detail: 'The pilot still needs its server setup. Contact the test host, then try again.', action: 'Try again' },
+  stopped: { code: 'PAUSED', title: 'Taking a breather.', detail: 'Baited is paused right now. Try again a little later.', action: 'Try again' },
+  setup: { code: 'SERVER SETUP', title: 'The table isn’t ready.', detail: 'Baited’s server isn’t set up yet. Try again later, and write to us if this lasts.', action: 'Try again' },
 });
 
 /** A response can name its own page here. Only a key of `errorContent` counts, never text. */
@@ -36,8 +36,8 @@ export function errorKindForDocument(pathname, status) {
 
 /** Known service states get precise guidance; arbitrary exception text never reaches the page. */
 export function sessionErrorKind(failure) {
-  if (['The pilot is stopped.', 'The pilot is stopped. Try again when the test reopens.'].includes(failure?.message)) return 'stopped';
-  if (failure?.message === 'The hosted pilot is not configured.') return 'setup';
+  if (failure?.code === 'pilot_stopped') return 'stopped';
+  if (failure?.code === 'pilot_not_configured') return 'setup';
   return typeof failure?.status === 'number' ? errorKindForStatus(failure.status) : 'connection';
 }
 

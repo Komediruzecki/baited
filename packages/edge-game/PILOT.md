@@ -53,6 +53,7 @@ Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it 
 - **Hours.** Control adds up connected time across all channels. At the limit new games wait for the next month and running games finish, so a month can end a few hours over.
 - **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once. A full registry makes room by forgetting the channel unused for longest, after at least 90 days: its packs and scores stay, and it gets a new OBS link when it returns.
 - **Card images.** With `EDGE_CARD_IMAGES=listed`, a channel outside the list plays with words only, and Studio says so where the image tools would be. [The operator can allow its images](./OPERATOR-CONTROL.md#card-images).
+- **Wording.** The sign-in page says "Open to invited Twitch channels for now" only while admission is `allowlist`, and only then can someone meet the invite page. Every other text is true either way.
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
 - **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).

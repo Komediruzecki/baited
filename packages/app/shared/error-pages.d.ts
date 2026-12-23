@@ -4,7 +4,7 @@ export const errorContent: Readonly<Record<ErrorKind, ErrorCopy>>;
 export const errorKindHeader: 'x-baited-error';
 export function errorKindForStatus(status: number): ErrorKind;
 export function errorKindForDocument(pathname: string, status: number): ErrorKind;
-export function sessionErrorKind(failure: { message?: unknown; status?: unknown }): ErrorKind;
+export function sessionErrorKind(failure: { message?: unknown; code?: unknown; status?: unknown }): ErrorKind;
 export function isDocumentNavigation(request: Request): boolean;
 export function isKnownAppPath(pathname: string, edge?: boolean): boolean;
 export function renderErrorDocument(kind?: ErrorKind, surface?: 'app' | 'landing', overlay?: boolean): string;

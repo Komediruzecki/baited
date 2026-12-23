@@ -171,7 +171,7 @@ export default {
       if(pilot) {
         if(auth.identity.authKind!=="pilot-session" && auth.identity.authKind!=="twitch-extension") return json({error:"Access denied."},403);
         const data=await admit(env,channel,panel?'viewer':auth.identity.role,auth.identity.sessionId);
-        if(!data.allowed || !data.login) return panel && auth.protocol && data.reason==="channel" ? channelNotSetUp(async()=>(await admit(env,channel,"viewer")).allowed===true) : json({error:"This channel is not connected to the pilot."},403);
+        if(!data.allowed || !data.login) return panel && auth.protocol && data.reason==="channel" ? channelNotSetUp(async()=>(await admit(env,channel,"viewer")).allowed===true) : json({error:"This channel is not connected to Baited."},403);
         internalHeaders.set("x-edge-channel-login",data.login);
       }
       if(auth.protocol) internalHeaders.set("upgrade","websocket");

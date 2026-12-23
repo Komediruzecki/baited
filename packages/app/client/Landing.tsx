@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { SessionInfo } from '../shared/types';
-import { request, isEdgeRuntime } from './api';
+import { request } from './api';
 import { productBrand, botNotices, BotSignInLink, Button, Modal } from './ui';
 import { ArrowUpRight, Mic, Play } from './pixel-icons';
 import { CutCard } from './CutCard';
@@ -75,7 +75,7 @@ export default function Landing({ session, reload }: { session: SessionInfo; rel
         <h1 id="signin-title"><span>One <SecretMosaic /><span className="sr-only">secret</span> word.</span> <span>Your whole chat <span className="signin-outline">against you.</span></span></h1>
         <div className="signin-actions">
           <p>Chat sees the word. You keep talking. Say it and chat wins.</p>
-          {isEdgeRuntime() && <p className="signin-pilot">Open to invited Twitch channels during the pilot.</p>}
+          {session.inviteOnly && <p className="signin-invite">Open to invited Twitch channels for now.</p>}
           {error && <p className="signin-error" role="alert">{error}</p>}
           {error && <BotSignInLink notice={code} />}
           {notice && <p className="signin-notice" role="status">{notice}</p>}

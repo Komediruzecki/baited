@@ -2348,8 +2348,8 @@ function Privacy() {
       <StudioPixelField />
       <header className="viewer-header"><a className="brand" href="/">{brand}</a><a className="text-button" href="/">Back to baited <ArrowUpRight size={16} /></a></header>
       <main className="privacy-copy">
-        <h1>Pilot privacy</h1>
-        <p>Baited is testing a small game for invited Twitch channels. Contact <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a> with a privacy question or deletion request.</p>
+        <h1>Privacy</h1>
+        <p>Baited is a word game that streamers play with their Twitch chat. For a privacy question or a deletion request, write to <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a>.</p>
         <h2>Your microphone</h2>
         <p>Microphone access is optional. Moonshine recognizes speech in your browser. Audio stays on your device. Final text, word timing and timing counters reach the game server so it can check a possible catch. A detected catch confirms after 15 seconds unless the streamer rejects it. A mistaken win can be reversed.</p>
         <h2>Your game and chat</h2>
@@ -2359,7 +2359,7 @@ function Privacy() {
         <h2>Your card packs</h2>
         <p>Card packs you save in Studio keep their words, off-limits words, spellings and chosen images with your channel’s game room. Archiving a pack takes it out of play. Deleting your data removes every pack. To report a card someone saw in a round, write to the address above.</p>
         <h2>Card images</h2>
-        <p>Studio checks each image on your device before it uploads: an image model runs in your browser and refuses sexual imagery. The game server keeps the fitted PNG (up to 512 px and 1 MB) with your channel’s game room, up to 200 images and 40 MB per channel. Viewers see a card’s image during its round and in that round’s result, through a link that works for that round only. Checks can miss content. To report an image, write to the address above with the channel name and roughly when you saw it. We remove images that break the rules, and a channel that posts them can lose image uploads and its place in the pilot.</p>
+        <p>Studio checks each image on your device before it uploads: an image model runs in your browser and refuses sexual imagery. The game server keeps the fitted PNG (up to 512 px and 1 MB) with your channel’s game room, up to 200 images and 40 MB per channel. Viewers see a card’s image during its round and in that round’s result, through a link that works for that round only. Checks can miss content. To report an image, write to the address above with the channel name and roughly when you saw it. We remove images that break the rules, and a channel that posts them can lose image uploads and its access to Baited.</p>
         <h2>Sign-in and removal</h2>
         <p>Studio uses an essential session cookie. Twitch authorization is encrypted on the server. Baited adds no advertising cookies. You can sign out, or revoke Baited in Twitch settings.</p>
         <p>In Studio, choose <strong>Stream setup → Delete my data</strong> to delete your settings, scores, card packs, images and Twitch authorization. If we have switched off images or Baited for your channel, that decision stays. Our host, Cloudflare, can hold recovery copies for up to 30 more days.</p>
@@ -2490,7 +2490,7 @@ function App() {
   if (path[0] === 'speech-lab') return <SpeechLab />;
   if (path[0] === 'about' && session) return <Landing session={session} reload={reload} />;
   if (session && isEdgeRuntime() && path[0] === 'play')
-    return <main className="public-error"><h1>Join the game on Twitch.</h1><p>Open the Baited panel or player Extension on the streamer’s channel to see your card.</p><p>The pilot keeps secret cards inside Twitch, where the streamer and viewers have separate views.</p><a href="https://www.twitch.tv">Open Twitch</a></main>;
+    return <main className="public-error"><h1>Join the game on Twitch.</h1><p>Open the Baited panel or player Extension on the streamer’s channel to see your card.</p><p>Secret cards stay inside Twitch, where the streamer and viewers have separate views.</p><a href="https://www.twitch.tv">Open Twitch</a></main>;
   if (session && ['play', 'overlay'].includes(path[0]) && path[1])
     return <PublicRoom id={path[1]} overlay={path[0] === 'overlay'} />;
   if (error) return <ErrorScreen kind={error} onRetry={reload} retrying={retrying} />;

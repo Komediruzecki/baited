@@ -9,7 +9,7 @@ export interface IngressEnv {
   PILOT_OAUTH_LIMITER?: RateLimit;
 }
 export type IngressDecision = { request: Request } | { response: Response };
-const unavailable = () => ({ response: json({ error: 'The pilot is temporarily unavailable. Try again shortly.' }, 503) });
+const unavailable = () => ({ response: json({ error: 'Baited is temporarily unavailable. Try again shortly.' }, 503) });
 function throttled(): IngressDecision {
   const response = json({ error: 'Too many requests. Wait a minute and try again.' }, 429);
   response.headers.set('retry-after', '60'); return { response };

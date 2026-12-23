@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { errorKindForStatus, isDocumentNavigation, isKnownAppPath, renderErrorDocument, withErrorDocument, sessionErrorKind } from '../shared/error-pages.js';
+import { errorContent, errorKindForStatus, isDocumentNavigation, isKnownAppPath, renderErrorDocument, withErrorDocument, sessionErrorKind } from '../shared/error-pages.js';
 
 test('error documents are only negotiated for real HTML navigation', () => {
   const document = (path: string, headers: Record<string, string> = { accept: 'text/html,application/xhtml+xml' }, method = 'GET') =>
@@ -19,10 +19,15 @@ test('error documents are only negotiated for real HTML navigation', () => {
 });
 
 test('bootstrap failures preserve known pilot pause/setup meaning without exposing arbitrary errors', () => {
-  assert.equal(sessionErrorKind({ message: 'The pilot is stopped.', status: 503 }), 'stopped');
-  assert.equal(sessionErrorKind({ message: 'The hosted pilot is not configured.', status: 503 }), 'setup');
+  assert.equal(sessionErrorKind({ code: 'pilot_stopped', status: 503 }), 'stopped');
+  assert.equal(sessionErrorKind({ code: 'pilot_not_configured', status: 503 }), 'setup');
+  assert.equal(sessionErrorKind({ code: 'something_else', status: 503 }), 'unavailable');
   assert.equal(sessionErrorKind({ message: 'Sensitive internal exception: secret' }), 'connection');
   assert.equal(sessionErrorKind({ status: 429 }), 'limited');
+});
+
+test('only the invite page speaks of invites, so opening Baited to everyone needs no new texts', () => {
+  for (const [kind, copy] of Object.entries(errorContent)) if (kind !== 'invite') assert.doesNotMatch(Object.values(copy).join(' '), /pilot|invit|\btest/i, kind);
 });
 
 test('only exact app destinations are recognized and pilot keeps its smaller route surface', () => {

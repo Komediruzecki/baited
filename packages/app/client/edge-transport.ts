@@ -41,7 +41,6 @@ const messages: Record<string, string> = {
   deck_unplayable: 'Choose a playable deck in Cards before starting the next round.',
   room_busy: 'The game is busy. Try again in a moment.',
   microphone_required: 'Enable your microphone before starting the round.',
-  pilot_full: 'All pilot places are in use. Try again when a game finishes.',
   rate_limited: 'Too many actions arrived together. Wait a moment and try again.',
   lease_owner: 'This microphone session ended or moved to another Studio tab. Enable it again here.',
   studio_not_connected: 'Studio is disconnected. Wait for it to reconnect, then enable your microphone again.',
