@@ -296,10 +296,14 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       channelAllowed: channel.scopes.includes('channel:bot'), name: this.data.bot?.user.name ?? null,
       canAuthorize: ID.test(this.env.EDGE_BOT_USER_ID ?? '') && channel.login === (this.env.EDGE_BOT_OWNER_LOGIN ?? 'komediruzecki7') };
   }
-  private async roomStatus(channel: RegisteredChannel): Promise<Record<string, any> | null> {
+  private roomStatus(channel: RegisteredChannel): Promise<Record<string, any> | null> {
+    return this.askRoom(channel, 'operator-status', { login: channel.login });
+  }
+  /** Null when the room doesn't answer or refuses. */
+  private async askRoom(channel: RegisteredChannel, path: string, body: Record<string, unknown>): Promise<Record<string, any> | null> {
     try {
-      const response = await internalFetch(this.roomStub(channel.id), new Request('https://room.internal/internal/operator-status', { method: 'POST',
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channelId: channel.id, login: channel.login }) }));
+      const response = await internalFetch(this.roomStub(channel.id), new Request(`https://room.internal/internal/${path}`, { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channelId: channel.id, ...body }) }));
       return response.ok ? object(await response.json()) : null;
     } catch { return null; }
   }
@@ -365,12 +369,22 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     await this.syncOperatorRooms(true);
     return this.operatorStatus();
   }
-  /** Block a channel, lift its block, or delete its data for a streamer who asked by email. The block belongs to the Twitch id; the login only finds it. */
+  /** Block a channel, lift its block, or delete its data or one player's for someone who asked by email. The block belongs to the Twitch id; the login only finds it. */
   private async operatorChannel(input: Record<string, any> | null): Promise<Response> {
     const login=typeof input?.login==='string'?input.login.trim().toLowerCase():'';
-    if(!input || Object.keys(input).some(k=>!['login','action','reason'].includes(k)) || !/^[a-z0-9_]{1,25}$/.test(login) || !['block','unblock','delete'].includes(input.action) ||
+    const forget=input?.action==='forget-player',player=typeof input?.player==='string'?input.player.trim().replace(/^@/,''):'';
+    if(!input || Object.keys(input).some(k=>!['login','action','reason',...(forget?['player']:[])].includes(k)) || !/^[a-z0-9_]{1,25}$/.test(login) ||
+      !['block','unblock','delete','forget-player'].includes(input.action) || (forget && (!player || player.length>40 || /[\x00-\x1f\x7f]/.test(player))) ||
       typeof input.reason!=='string' || !input.reason.trim() || input.reason.length>200 || /[\x00-\x1f\x7f]/.test(input.reason))
       return json({error:'Invalid operator request.',code:'invalid_request'},400);
+    if(forget) {
+      await this.ready;
+      const channel=registeredAs(this.committed.channels,login);
+      if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
+      const answer=await this.askRoom(channel,'forget-player',{player});
+      return typeof answer?.removed==='boolean' ? json({login:channel.login,removed:answer.removed})
+        : json({error:'The channel room did not confirm the change. Try again.',code:'room_unavailable'},503);
+    }
     const result=await this.serial(async()=>{
       const channel=registeredAs(this.data.channels,login);
       if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
@@ -393,12 +407,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     await this.ready;
     const channel=registeredAs(this.committed.channels,login);
     if(!channel) return json({error:'No registered channel has that login.',code:'unknown_channel'},404);
-    let result: Record<string, any> | null = null;
-    try {
-      const response=await internalFetch(this.roomStub(channel.id),new Request('https://room.internal/internal/operator-card-art',{method:'POST',
-        headers:{'content-type':'application/json'},body:JSON.stringify({channelId:channel.id,action:input.action,removePacks:input.removePacks===true,reason:input.reason.trim()})}));
-      if(response.ok) result=object(await response.json());
-    } catch { /* Reported as unavailable below. */ }
+    const result=await this.askRoom(channel,'operator-card-art',{action:input.action,removePacks:input.removePacks===true,reason:input.reason.trim()});
     if(!result || !['allowed','refused'].includes(result.uploads) || !['removedImages','removedBytes','removedPacks'].every(key=>Number.isSafeInteger(result![key]) && result![key]>=0))
       return json({error:'The channel room did not confirm the change. Try again.',code:'room_unavailable'},503);
     return json({login:channel.login,uploads:result.uploads,removedImages:result.removedImages,removedBytes:result.removedBytes,removedPacks:result.removedPacks});

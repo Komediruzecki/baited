@@ -995,6 +995,13 @@ export class ChannelRoom extends DurableObject<Env> {
       }
       this.broadcast();return json({ok:true});
     }
+    if(path==='/internal/forget-player') {
+      if(typeof data.player!=='string' || !data.player || data.player.length>40) return json({error:'Invalid player.'},400);
+      const candidate=this.game?this.bind(Game.restore(this.game.checkpoint(),()=>this.now)):null;
+      const removed=!!candidate?.forgetPlayer(data.player);
+      if(removed) {await this.commit(candidate!,this.revision+1,this.generation);this.broadcast();}
+      return json({removed});
+    }
     if(path!=='/internal/twitch-chat') return json({error:'Not found.'},404);
     const event=eventSchema.parse(data);
     if(!this.game) return json({ok:true,ignored:true});

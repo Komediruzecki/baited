@@ -996,6 +996,32 @@ export class Game {
   dropChatter(userId: string) {
     return this.dropHints((hint) => hint.userId === userId);
   }
+  /**
+   * Someone asked for their data to be deleted: their name, score, clues, vote and awards leave this
+   * game. The name is the one others saw on the leaderboard. Playing again starts from zero.
+   */
+  forgetPlayer(name: string): boolean {
+    this.tick();
+    const { round, review, data } = this;
+    const known: [string | undefined, string][] = [
+      ...Object.entries(data.leaders).map(([id, leader]): [string, string] => [id, leader.name]),
+      ...(round?.participants ?? []),
+      ...[...(round?.hints ?? []), ...(review?.candidates ?? [])].map((hint): [string, string] => [hint.userId, hint.name]),
+      ...data.history.map((entry): [string | undefined, string] => [this.awardOwners.get(entry.id), entry.award?.name ?? '']),
+    ];
+    const ids = new Set(known.filter(([id, value]) => id && value.toLowerCase() === name.toLowerCase()).map(([id]) => id!));
+    if (!ids.size) return false;
+    this.dropHints((hint) => ids.has(hint.userId));
+    for (const entry of data.history) if (ids.has(this.awardOwners.get(entry.id) ?? '')) this.takeBackAward(entry);
+    for (const id of ids) {
+      delete data.leaders[id];
+      round?.participants.delete(id);
+      round?.votes.delete(id);
+      this.recentChat.delete(id);
+    }
+    this.changed();
+    return true;
+  }
   private dropHints(match: (hint: Hint) => boolean) {
     this.tick();
     let dropped = false;

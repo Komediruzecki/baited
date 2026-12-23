@@ -11,7 +11,7 @@ Requests with an `Origin` or `Cookie` header, a different destination, URL crede
 - `GET /api/operator/status` returns the current state.
 - `POST /api/operator/pilot`, `Content-Type: application/json`, changes it. Body: `{ "enabled": false, "expectedRevision": 3, "reason": "Finished testing for today" }`. `expectedRevision` must match the latest status. `reason` must be 1–200 characters without control characters. Unknown fields are rejected.
 - `POST /api/operator/card-art`, `Content-Type: application/json`, moderates one channel's card images (see [Card images](#card-images)).
-- `POST /api/operator/channel`, `Content-Type: application/json`, blocks one channel or lifts its block (see [Blocking a channel](#blocking-a-channel)).
+- `POST /api/operator/channel`, `Content-Type: application/json`, blocks one channel or lifts its block (see [Blocking a channel](#blocking-a-channel)), and deletes a channel's or one player's data (see [Deleting a channel's data](#deleting-a-channels-data)).
 
 The status and pilot requests return:
 
@@ -103,6 +103,12 @@ The block belongs to the Twitch account id, so renaming the channel does not lif
 A signed-in streamer does this with **Delete my data** in Stream setup. For one who asks by email, `POST /api/operator/channel` with `{ "login": "channelname", "action": "delete", "reason": "..." }` does the same. The response is `{ login, deleted }`. `deleted: false` means the room or Twitch has not confirmed yet; Control keeps retrying, and the channel leaves `status` when it is done.
 
 First make sure that the request comes from the channel's owner. There is no undo. A blocked channel stays blocked, so its registration remains with the block. [What can outlast a deletion](./PILOT.md#storage-privacy-and-stopping) is listed in the pilot notes.
+
+### One player's data
+
+For a viewer who asks by email, `{ "login": "channelname", "action": "forget-player", "player": "TheirName", "reason": "..." }` removes their name, score, clues, vote and awards from that channel's game. `player` is the name shown on the leaderboard; upper and lower case don't matter. The response is `{ login, removed }`, and `removed: false` means that nobody by that name is stored there. A room that doesn't answer returns `room_unavailable` (503), and so does every room while the pilot is stopped.
+
+First make sure that the request comes from that Twitch account. There is no undo. Playing again adds them again, from zero.
 
 ## Safe first installation on an existing pilot
 
