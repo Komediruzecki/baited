@@ -9,7 +9,7 @@ import { CONTROL_LIMITS, type ControlEnv, type ControlSession, type ControlState
 import { admissionMode, cardImages, pilotLimits } from './pilot-policy.js';
 import { errorKindHeader, type ErrorKind } from '../../app/shared/error-pages.js';
 import { chatHoldText, type ChatHold } from '../../app/shared/chat-hold.js';
-import { meterUsage } from './usage-meter.js';
+import { meterUsage, type PilotUsage } from './usage-meter.js';
 import { OPERATOR_PATHS, operatorAuthorized } from './operator-auth.js';
 import { internalFetch } from './internal-fetch.js';
 import { oauthDiagnostic, OAuthProviderError, type OAuthPhase } from './oauth-diagnostics.js';
@@ -23,6 +23,9 @@ const WEBHOOK = '/api/twitch/eventsub';
 const BROADCASTER_SCOPES = ['user:read:chat', 'user:bot', 'channel:bot'];
 const BOT_SCOPES = ['user:write:chat', 'user:bot'];
 const MODERATION_TYPES = ['channel.chat.message_delete', 'channel.chat.clear_user_messages'];
+/** Connected hours so far this calendar month. */
+const monthHours = (usage: PilotUsage | undefined): number => (meterUsage(usage, 0, Date.now())?.ms ?? 0) / 3_600_000;
+const tenths = (hours: number): number => Math.round(hours * 10) / 10;
 /** The Report Viewer accepts at most 100 channels in one status. */
 const OPERATOR_LISTED = 100;
 const CONTROL_MAPS = ['pending', 'sessions', 'channels', 'dedupe', 'inbox', 'channelSentAt', 'channelSentWindow', 'commandCooldowns'] as const;
@@ -147,9 +150,13 @@ export class TwitchControl extends DurableObject<ControlEnv> {
   /** Why this channel can't take a live place now. Listed logins always can; callers skip a channel that already has one. */
   private holdFor(channel: TwitchUser): ChatHold | null {
     if (allowedLogins(this.env).has(channel.login)) return null;
-    const { liveChannels, monthlyHours } = pilotLimits(this.env);
-    if (monthlyHours && (meterUsage(this.data.usage, 0, Date.now())?.ms ?? 0) >= monthlyHours * 3_600_000) return 'month';
-    return this.livePlaces(channel.id) >= liveChannels ? 'full' : null;
+    return this.hoursUsedUp(channel.id) ?? (this.livePlaces(channel.id) >= pilotLimits(this.env).liveChannels ? 'full' : null);
+  }
+  /** Whose play time this month is used up: everyone's, or this channel's own share of it. */
+  private hoursUsedUp(channelId: string): 'month' | 'share' | null {
+    const { monthlyHours, channelHours } = pilotLimits(this.env);
+    if (monthlyHours && monthHours(this.data.usage) >= monthlyHours) return 'month';
+    return channelHours && monthHours(this.data.channels[channelId]?.usage) >= channelHours ? 'share' : null;
   }
   private signedIn(): Set<string> { return new Set(Object.values(this.data.sessions).map((session) => session.channelId)); }
   /** Stored Twitch tokens in the order their hourly checks are due. `null` is the bot. */
@@ -208,6 +215,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
         channel.connectionRevision = (previous?.connectionRevision ?? Date.now()) +
           (!previous?.connectionRevision || previous.connectionConnected !== connected ? 1 : 0);
         channel.connectionConnected = connected;
+        channel.usage = meterUsage(channel.usage, connected ? 1 : 0, Date.now());
       }
       this.data.usage = meterUsage(this.data.usage, Object.values(this.data.channels).filter((channel) => channel.connectionConnected).length, Date.now());
       const base = { ...this.data }; const next = new Map<string, string>();
@@ -288,6 +296,13 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       channelAllowed: channel.scopes.includes('channel:bot'), name: this.data.bot?.user.name ?? null,
       canAuthorize: ID.test(this.env.EDGE_BOT_USER_ID ?? '') && channel.login === (this.env.EDGE_BOT_OWNER_LOGIN ?? 'komediruzecki7') };
   }
+  private async roomStatus(channel: RegisteredChannel): Promise<Record<string, any> | null> {
+    try {
+      const response = await internalFetch(this.roomStub(channel.id), new Request('https://room.internal/internal/operator-status', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channelId: channel.id, login: channel.login }) }));
+      return response.ok ? object(await response.json()) : null;
+    } catch { return null; }
+  }
   private async operatorStatus(): Promise<Response> {
     await this.ready;
     const state = structuredClone(this.committed), op = state.operator;
@@ -297,20 +312,14 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     const listed = [...everyone].sort((a,b)=>Number(chatOn(b))-Number(chatOn(a)) || (b.lastStudioAt??0)-(a.lastStudioAt??0)).slice(0,OPERATOR_LISTED);
     const channels = await Promise.all(listed.map(async c => {
       let room: Record<string, unknown> = {available:false}, cardArt: Record<string, unknown> | null = null;
-      try {
-        const response = await internalFetch(this.roomStub(c.id),new Request('https://room.internal/internal/operator-status',{
-          method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({channelId:c.id,login:c.login})}));
-        if (response.ok) {
-          const value=object(await response.json());
-          const counts=['viewerSockets','studioSockets','overlaySockets','participants'] as const;
-          if(value?.available===true && typeof value.phase==='string' && value.phase.length<=32 && counts.every(key=>Number.isSafeInteger(value[key]) && value[key]>=0))
-            room={available:true,phase:value.phase,viewerSockets:value.viewerSockets,studioSockets:value.studioSockets,overlaySockets:value.overlaySockets,participants:value.participants};
-          const art=object(value?.cardArt);
-          if(art && ['images','bytes'].every(key=>Number.isSafeInteger(art[key]) && art[key]>=0) && ['allowed','refused'].includes(art.uploads))
-            cardArt={images:art.images,bytes:art.bytes,uploads:art.uploads};
-        }
-      } catch { /* Failed rooms remain visible as unavailable. */ }
-      return {login:c.login,blocked:!!c.blocked,chatConnected:chatOn(c),
+      // A room that doesn't answer stays visible as unavailable.
+      const value=await this.roomStatus(c), counts=['viewerSockets','studioSockets','overlaySockets','participants'] as const;
+      if(value?.available===true && typeof value.phase==='string' && value.phase.length<=32 && counts.every(key=>Number.isSafeInteger(value[key]) && value[key]>=0))
+        room={available:true,phase:value.phase,viewerSockets:value.viewerSockets,studioSockets:value.studioSockets,overlaySockets:value.overlaySockets,participants:value.participants};
+      const art=object(value?.cardArt);
+      if(art && ['images','bytes'].every(key=>Number.isSafeInteger(art[key]) && art[key]>=0) && ['allowed','refused'].includes(art.uploads))
+        cardArt={images:art.images,bytes:art.bytes,uploads:art.uploads};
+      return {login:c.login,blocked:!!c.blocked,chatConnected:chatOn(c),monthHours:tenths(monthHours(c.usage)),
         subscriptionStatus:c.subscriptionStatus,pendingDeletion:c.pendingDeletion?.length??0,room,cardArt};
     }));
     const pendingSubscriptions=everyone.reduce((sum,c)=>sum+(c.pendingDeletion?.length??0),0);
@@ -319,9 +328,9 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       status:stopping?'stopping':this.running(state)?'running':'stopped',updatedAt:op?.updatedAt??null,channels,
       admission:admissionMode(this.env),
       stats:{registeredChannels:everyone.length,connectedChats:everyone.filter(chatOn).length,liveChannels:this.livePlaces(),blockedChannels:everyone.filter(c=>c.blocked).length,
-        monthHours:Math.round((meterUsage(state.usage,0,Date.now())?.ms??0)/360_000)/10,pendingSubscriptions,
+        monthHours:tenths(monthHours(state.usage)),pendingSubscriptions,
         queuedAnnouncements:state.queue.length,activeSessions:Object.values(state.sessions).filter(s=>s.expiresAt>Date.now()).length},
-      limits:{streamers:limits.channels,liveChannels:limits.liveChannels,monthlyHours:limits.monthlyHours,participantsPerChannel:limits.participants,viewerSocketsPerChannel:limits.viewerSockets}});
+      limits:{streamers:limits.channels,liveChannels:limits.liveChannels,monthlyHours:limits.monthlyHours,channelMonthlyHours:limits.channelHours,participantsPerChannel:limits.participants,viewerSocketsPerChannel:limits.viewerSockets}});
   }
   private async operator(request: Request): Promise<Response> {
     if (!operatorAuthorized(request,this.env)) return json({error:'Operator access denied.',code:'operator_auth'},401);
@@ -569,7 +578,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       const done = emptied && !current.pendingDeletion?.length && !this.providerTasks.has(`subscribe:${channelId}`);
       if (!done) { const attempts = Math.min(6, current.deleting.attempts + 1); current.deleting = { attempts, retryAt: Date.now() + Math.min(60_000, 1000 * 2 ** attempts) }; }
       // Deleting must not lift a block.
-      else if (current.blocked) { delete current.deleting; delete current.lastStudioAt; }
+      else if (current.blocked) { delete current.deleting; delete current.lastStudioAt; delete current.usage; }
       else this.forget(channelId);
       await this.persist(); return done;
     });
@@ -680,7 +689,7 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       scopes: c.scopes, validatedAt: c.validatedAt, subscriptionId: existing?.subscriptionStatus === 'revoked' ? undefined : existing?.subscriptionId,
       moderationSubscriptions: existing?.subscriptionStatus === 'revoked' ? {} : existing?.moderationSubscriptions ?? {},
       subscriptionStatus: existing && !wantsChat ? existing.subscriptionStatus : existing?.subscriptionStatus === 'enabled' ? 'enabled' : 'pending',
-      chatWanted: wantsChat, lastStudioAt: Date.now(), pendingDeletion: existing?.pendingDeletion ?? [],
+      chatWanted: wantsChat, lastStudioAt: Date.now(), usage: existing?.usage, pendingDeletion: existing?.pendingDeletion ?? [],
       subscriptionSecretHash: existing?.subscriptionSecretHash, resubscribeAfterDeletion: existing?.resubscribeAfterDeletion,
       deleteRetryAt: existing?.deleteRetryAt, deleteAttempts: existing?.deleteAttempts,
       subscriptionRetryAt: Date.now() + 1000, subscriptionAttempts: 0, active: true };
@@ -807,8 +816,8 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     this.data.queue = this.data.queue.filter((q) => q.channelId !== channel.id);
 
   }
-  private async stopChat(channel: RegisteredChannel, detail: string): Promise<void> {
-    this.markChatStopped(channel);
+  private async stopChat(channel: RegisteredChannel, detail: string, hold?: ChatHold): Promise<void> {
+    this.markChatStopped(channel); if (hold) channel.hold = hold;
     this.inboxQuery("DELETE FROM twitch_inbox WHERE delivered = 0 AND json_extract(payload, '$.channelId') = ?", channel.id);
     // Store the stop intent before any external DELETE. In-flight notifications are
     // acknowledged without entering the room while provider removal is retried.
@@ -1247,6 +1256,24 @@ export class TwitchControl extends DurableObject<ControlEnv> {
       });
     }
   }
+  /** Once an hour for each connected channel. An open Studio tab isn't play, and used-up hours end running games too. Listed logins keep their chat. */
+  private async checkPlay(channelId: string): Promise<void> {
+    const channel = this.committed.channels[channelId];
+    if (!this.allowed(channel) || !channel.connectionConnected || allowedLogins(this.env).has(channel.login)) return;
+    let hold: ChatHold | null = this.hoursUsedUp(channelId);
+    if (!hold) {
+      const before = Date.now() - CONTROL_LIMITS.unusedMs;
+      if ((channel.usage?.since ?? 0) > before) return;
+      const roundAt = (await this.roomStatus(channel))?.roundAt;
+      // A room that doesn't answer may well be playing. It is asked again in an hour.
+      if (roundAt !== null && !Number.isSafeInteger(roundAt) || roundAt > before) return;
+      hold = 'unused';
+    }
+    await this.serial(async () => {
+      const current = this.data.channels[channelId];
+      if (this.allowed(current) && current.connectionConnected && current.generation === channel.generation) await this.stopChat(current, chatHoldText[hold], hold);
+    });
+  }
   async alarm(): Promise<void> {
     const work = await this.serial(async () => {
       if (!this.configured()) { await this.ctx.storage.deleteAlarm(); return null; }
@@ -1281,5 +1308,6 @@ export class TwitchControl extends DurableObject<ControlEnv> {
     // announcements and auth checks first, then retry side by side.
     await Promise.all(work.pending.map((event) => this.deliver(event)));
     if (work.pending.length) await this.schedule();
+    await Promise.all(work.validate.map(async (channelId) => { if (channelId) await this.checkPlay(channelId); }));
   }
 }

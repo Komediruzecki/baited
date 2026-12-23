@@ -911,7 +911,7 @@ export class ChannelRoom extends DurableObject<Env> {
       const sockets=this.openSockets().map(ws=>this.attachment(ws)?.identity.role);
       return json({available:true,phase:this.game?.phase??'idle',viewerSockets:sockets.filter(r=>r==='viewer').length,
         studioSockets:sockets.filter(r=>r==='studio').length,overlaySockets:sockets.filter(r=>r==='overlay').length,
-        participants:this.game?.round?.participants.size??0,cardArt:this.art.status(this.imagesUndecided(input.login))});
+        participants:this.game?.round?.participants.size??0,roundAt:this.game?.round?.startedAt??null,cardArt:this.art.status(this.imagesUndecided(input.login))});
     }
     if(typeof input.enabled!=='boolean' || !Number.isSafeInteger(input.revision) || Number(input.revision)<1) return json({error:'Invalid operator state.'},400);
     const revision=Number(input.revision);

@@ -71,8 +71,10 @@ export interface RegisteredChannel extends TwitchUser {
   subscriptionSecretHash?: string;
   resubscribeAfterDeletion?: boolean;
   chatWanted?: boolean;
-  /** Chat is off because it had to wait, not because the streamer turned it off. */
+  /** Chat is off for this reason, not because the streamer turned it off. */
   hold?: ChatHold;
+  /** This channel's own connected time this month. */
+  usage?: PilotUsage;
   lastStudioAt?: number;
   pendingDeletion?: string[];
   deleteRetryAt?: number;
@@ -158,6 +160,8 @@ export const CONTROL_LIMITS = {
   validationMs: 60 * 60 * 1000,
   validationRetryMs: 5 * 60 * 1000,
   validationsPerAlarm: 5,
+  /** Chat goes off after this long without a round, so an open Studio tab doesn't use up play time. */
+  unusedMs: 60 * 60 * 1000,
   /** A full registry may forget a channel that nobody used for this long. */
   forgetChannelMs: 90 * 24 * 60 * 60 * 1000,
   bodyBytes: 64 * 1024,

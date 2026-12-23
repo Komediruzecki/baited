@@ -15,6 +15,8 @@ test('settings default to the invited pilot with no extra limits', () => {
   assert.equal(pilotLimits({}).monthlyHours, 0);
   assert.equal(pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: '0' }).monthlyHours, 0);
   assert.equal(pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: '290' }).monthlyHours, 290);
+  assert.equal(pilotLimits({}).channelHours, 0);
+  assert.equal(pilotLimits({ EDGE_CHANNEL_MONTHLY_HOURS: '40' }).channelHours, 40);
 });
 
 test('invalid admission settings fail closed', () => {
@@ -22,6 +24,7 @@ test('invalid admission settings fail closed', () => {
   assert.throws(() => cardImages({ EDGE_CARD_IMAGES: 'none' }), /Invalid pilot card images/);
   for (const value of ['0', '51', '2.5', '-1', 'all']) assert.throws(() => pilotLimits({ EDGE_MAX_LIVE_CHANNELS: value }), /Invalid pilot limit/, value);
   for (const value of ['1.5', '-1', '100001', 'none']) assert.throws(() => pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: value }), /Invalid pilot limit/, value);
+  for (const value of ['1.5', '-1', '745', 'none']) assert.throws(() => pilotLimits({ EDGE_CHANNEL_MONTHLY_HOURS: value }), /Invalid pilot limit/, value);
   assert.equal(pilotLimits({ EDGE_MAX_VIEWER_SOCKETS: '500' }).viewerSockets, 500);
   assert.throws(() => pilotLimits({ EDGE_MAX_VIEWER_SOCKETS: '501' }), /Invalid pilot limit/);
 });
@@ -40,4 +43,6 @@ test('the shipped pilot settings are accepted, closed and open', async () => {
   for (const EDGE_ADMISSION of ['allowlist', 'open']) assert.doesNotThrow(() => {
     const env = { ...vars, EDGE_ADMISSION }; admissionMode(env); cardImages(env); pilotLimits(env); pilotLogins(env);
   }, EDGE_ADMISSION);
+  const { channelHours, monthlyHours } = pilotLimits(vars);
+  assert.ok(channelHours > 0 && channelHours * 5 <= monthlyHours, 'a few channels cannot use up the month for everyone');
 });

@@ -28,6 +28,7 @@ The status and pilot requests return:
     login: string,
     blocked: boolean,
     chatConnected: boolean,
+    monthHours: number, // this channel's connected hours this calendar month (UTC)
     subscriptionStatus: string,
     pendingDeletion: number,
     room: { available: false } | {
@@ -54,6 +55,7 @@ The status and pilot requests return:
     streamers: number,
     liveChannels: number,
     monthlyHours: number, // 0 is no limit
+    channelMonthlyHours: number, // for one channel; 0 is no limit
     participantsPerChannel: number,
     viewerSocketsPerChannel: number
   }
