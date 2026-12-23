@@ -6,7 +6,7 @@ web
 
 ## Users
 
-Twitch streamers hosting a round and viewers working together in chat. The landing also helps prospective streamers and hackathon judges understand the game.
+Twitch streamers hosting a round and viewers working together in chat. The landing also helps prospective streamers understand the game.
 
 ## Product Purpose
 

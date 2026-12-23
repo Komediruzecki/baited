@@ -2,7 +2,7 @@
 
 **Make the streamer say it.** Viewers get a secret word and try to bring it into the streamer's conversation. Studio runs the round, chat supplies the hints, and the OBS overlay shows the clock and result.
 
-[Get Baited running](docs/GETTING_STARTED.md) covers the local demo and real Twitch setup. The [judge walkthrough](docs/judge-walkthrough.md) provides a short, credential-free test. Commands here run from the repository root.
+[Get Baited running](docs/GETTING_STARTED.md) covers the local demo and real Twitch setup. Commands here run from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -89,7 +89,7 @@ public/         AudioWorklet, browser runtime assets, cards and fonts
 server/         Node game host, OAuth, EventSub, speech and persistence
 shared/         Typed contracts and shared card content
 tests/          Node test suite and provider fixtures
-docs/           Setup, architecture, mechanics and submission guidance
+docs/           Setup, architecture and mechanics
 licenses/       Third-party notices and license texts
 ```
 

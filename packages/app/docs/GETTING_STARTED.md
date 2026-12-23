@@ -81,7 +81,7 @@ A second device cannot use the streamer's localhost URL. Remote play requires a 
 
 [Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) serves two invited streamer channels. The project owner has tested live play on desktop and iOS. Each channel permits 100 distinct participants per round and 100 concurrent viewer connections.
 
-The pilot is not open registration. A new streamer or judge needs the project team's access arrangements. The Extension is still in **Hosted Test**, with Twitch tester permissions and installation/activation required; it is not a public Extension-directory release. The local demo and Extension workbench above remain available without those permissions. See [the judge walkthrough](judge-walkthrough.md).
+The pilot is not open registration. A new streamer needs the project team's access arrangements. The Extension is still in **Hosted Test**, with Twitch tester permissions and installation/activation required; it is not a public Extension-directory release. The local demo and Extension workbench above remain available without those permissions.
 
 ## Development
 
@@ -95,4 +95,4 @@ pnpm --filter @baited/app build
 
 The optional legacy Deepgram adapter requires deliberately selecting `SPEECH_PROVIDER=deepgram` and injecting `DEEPGRAM_API_KEY`. It sends audio through the server to Deepgram. Leave Moonshine selected for local recognition; neither the demo nor the Cloudflare pilot needs Deepgram.
 
-Never commit credentials, local game data or generated Extension ZIPs. Hosting, repository visibility and Twitch publication are separate release actions. The [hackathon checklist](hackathon-requirements.md) covers the submitted revision and post-deadline freeze.
+Never commit credentials, local game data or generated Extension ZIPs. Hosting, repository visibility and Twitch publication are separate release actions.

@@ -6,7 +6,7 @@ Chat gets **banana**. Someone asks about smoothies. The streamer says it. Chat w
 
 Baited turns ordinary Twitch conversation into a secret-word game. Viewers see the card, the streamer sees the clock, and chat tries to land the word without giving the game away. Studio, the native Twitch Extension and the OBS overlay share one authoritative round.
 
-Built with Codex for the [Codex x TwitchCon Hackathon](https://twitchcon-codex.devpost.com/). Start with the local demo below, or use the [judge walkthrough](packages/app/docs/judge-walkthrough.md) for a short test of the game and its access requirements.
+Start with the local demo below. It needs no Twitch account.
 
 ## Try a local round
 
@@ -44,11 +44,11 @@ Whisper is limited to Speech Lab. It does not replace Moonshine in Studio or act
 
 ## Hosted pilot and Twitch access
 
-The [Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) serves two invited streamer channels, with a limit of 100 distinct participants per round and 100 concurrent viewer connections per channel. It uses a Worker gateway and SQLite Durable Objects. The project owner has tested live play on desktop and iOS; this is a pilot, not unrestricted public onboarding.
+The [Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) runs on a Worker gateway and SQLite Durable Objects. Streamers sign in by invitation for now, and up to 100 people can play in a round. [PILOT.md](packages/edge-game/PILOT.md) lists every setting and limit. The project owner has tested live play on desktop and iOS.
 
-The native Extension remains in **Hosted Test**. Testing requires configured Twitch tester access, and a broadcaster must install and activate it on an allowed channel. A judge opening the Studio URL is not automatically authorized to run a channel or install the Extension. Arrange hosted access with the project team, or use the credential-free local demo. The [judge walkthrough](packages/app/docs/judge-walkthrough.md) explains both paths.
+The native Extension is in **Hosted Test**: viewers need Twitch tester access, and a streamer has to install and activate it on an invited channel. Opening the Studio URL doesn't give a channel access. Without an invitation, use the credential-free local demo.
 
-The pilot uses the built-in deck. Custom packs and Card Maker are available in the Node application but are excluded from this hosted pilot. Landing deployment, game deployment and Twitch Extension upload are separate steps. Building an Extension ZIP does not install it or update its backend.
+Word packs from Studio's Cards page work on the pilot too. Landing deployment, game deployment and Twitch Extension upload are separate steps. Building an Extension ZIP does not install it or update its backend.
 
 ## Repository map
 
@@ -82,7 +82,7 @@ pnpm build
 pnpm build:extension     # Requires the public Extension client ID and backend origin
 ```
 
-Keep credentials and local data out of Git. Live configuration uses reference-only templates and secret injection; the [setup guide](packages/app/docs/GETTING_STARTED.md) separates it from the credential-free preview. See [hackathon requirements](packages/app/docs/hackathon-requirements.md) for the submission deadline, judge access and the required post-deadline freeze.
+Keep credentials and local data out of Git. Live configuration uses reference-only templates and secret injection; the [setup guide](packages/app/docs/GETTING_STARTED.md) separates it from the credential-free preview.
 
 ## License and assets
 
