@@ -1,12 +1,30 @@
 # Cloudflare pilot status
 
+## Agreed limits and Delete my data on the pilot, 23 December 2026 at 15:13 Zagreb
+
+The owner approved the deploy of main `f35fe4c` (PRs #41 to #48). Provider version `fdf0971c-8240-4985-8050-5cb83eee3eaa` serves it. It replaced `ad1375e1-58d1-481b-8a9d-63c5a04f8fe6` (Studio reload fix, `768e710`), which is the rollback target. The three allowlisted channels were offline on Twitch, and right before the upload the operator status showed no connected chat, viewer, Studio or overlay. The upload added 16 changed assets to the 158 already stored. Secrets and the Durable Object migrations are unchanged.
+
+The pilot stays invite-only with the same three channels. The dry run differs from the previous receipt in six settings: `EDGE_ADMISSION=allowlist`, `EDGE_MAX_LIVE_CHANNELS=25`, `EDGE_MONTHLY_STREAM_HOURS=290`, `EDGE_CHANNEL_MONTHLY_HOURS=40` and `EDGE_CARD_IMAGES=listed` are new, and `EDGE_MAX_VIEWER_SOCKETS` went from 100 to 500. Live places and hours only count once admission is `open`, and the three channels keep their own card images. [PILOT.md](./PILOT.md) explains each setting.
+
+New for streamers and players: Studio has **Delete my data**, a channel can have 500 viewers with the Extension open, chat reaches the channel's room first, and Twitch tokens are stored only while the streamer is signed in or chat is on. The operator can block a channel, delete its data, or remove one player's data on request ([OPERATOR-CONTROL.md](./OPERATOR-CONTROL.md)).
+
+The old version still gave some of the answers 25 seconds after the upload; 70 seconds after it, every answer came from the new one. The checks ran after that. Of 27 unsigned requests, 24 got the same answer as before the deploy. The other three go to the two new addresses (`/api/operator/channel` and `/api/account/delete`), which now answer 401 instead of 405. Apart from the page described below, the built pages, scripts and styles are served byte for byte. The authenticated operator status read `running` at revision 3 with 500 viewer sockets per channel; the rooms kept their phases, and `komediruzecki7` its one card image. Headless Chromium found no console errors, content-policy violations or failed requests on `/`, `/studio`, `/studio/cards`, `/privacy` and `/speech-lab`.
+
+Nobody has signed in or played a round on this version on the pilot itself yet. The upgrade was rehearsed on a PC with storage written by `768e710`: sign-ins, the overlay link, card packs, an image, scores and settings carried over, a running round came back paused and was won, and open Studio tabs and 0.0.4 panels played on. Rolling back worked too, with one exception: a channel that used Delete my data and signs in again after the rollback can't connect chat on the old version. Back on this version, Delete my data and a new sign-in repair that.
+
+The checks found an older gap. An address that doesn't exist, such as `/nothing-here`, is served as a plain file without a content policy, so Cloudflare's analytics script runs on that page. On the other error pages the policy blocks it. The fix is in the same pull request as this entry and reaches the pilot with the next deploy.
+
+Older entries below say that no allowlisted channel was live. That check couldn't see small channels. This deploy asks for the channel's preview image on Twitch, which exists only while the channel is live.
+
+No Twitch setting, Extension ZIP, operator state or tag changed. This is the current deployment; the sections below are historical.
+
 ## Studio reload fix on the pilot, 21 December 2026 at 21:57 Zagreb
 
 The owner approved the deploy of main `768e710` (PRs #39 and #38). Provider version `ad1375e1-58d1-481b-8a9d-63c5a04f8fe6` serves it. It replaced `ab508168-cd8b-4161-b16d-63c77e5caf8d` (Studio command tags, `9234d9c`), which is the rollback target. No allowlisted channel was live on Twitch at deploy time, and the pilot had no connected chat, viewer or Studio socket. Configuration and secrets were unchanged since `9234d9c`; the dry run listed the same bindings as the previous receipt, and the upload added 15 changed assets to the 159 already stored.
 
 Studio now reloads once when a deploy has removed a chunk it needs. With unsaved card work it does not reload: the Cards tab or the pixel editor asks the streamer to save and reload, and the rest of Studio keeps working. The room's signed-out error reads "Sign in to Twitch to play." The Extension's WebP card art from #38 ships in the next Twitch ZIP; the pilot assets carry no card art.
 
-After the upload, `/health` returned 200 with `enabled:true`; `/studio`, `/studio/cards`, `/privacy` and `/speech-lab` returned 200 with `Cache-Control: private, no-store, no-transform` and no beacon; Studio's main chunk carries the reload listener; a round image URL with a bad signature returned `art_missing`; Studio's image list returned 401 without a session; and the authenticated operator status read `running` at revision 3. The rooms kept their phases. Headless Chromium found no console errors, content-policy violations or failed requests on those four pages. The reload itself has not been seen on the pilot yet: it needs a Studio tab that stays open across the next deploy. No secret, Twitch setting, Extension ZIP, operator state or tag changed. This is the current deployment; the sections below are historical.
+After the upload, `/health` returned 200 with `enabled:true`; `/studio`, `/studio/cards`, `/privacy` and `/speech-lab` returned 200 with `Cache-Control: private, no-store, no-transform` and no beacon; Studio's main chunk carries the reload listener; a round image URL with a bad signature returned `art_missing`; Studio's image list returned 401 without a session; and the authenticated operator status read `running` at revision 3. The rooms kept their phases. Headless Chromium found no console errors, content-policy violations or failed requests on those four pages. The reload itself has not been seen on the pilot yet: it needs a Studio tab that stays open across the next deploy. No secret, Twitch setting, Extension ZIP, operator state or tag changed.
 
 ## Studio command tags on the pilot, 2 November 2026 at 21:23 Zagreb
 
