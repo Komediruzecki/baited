@@ -6,12 +6,12 @@ import { CardLibrary } from '../../app/server/card-library-core.js';
 import { archiveInputSchema, selectInputSchema } from '../../app/shared/card-library.js';
 import { authenticateRequest, identityIsCurrent, type AuthIdentity, type AuthEnv } from './auth.js';
 import { serveApprovedArt, type ApprovedArt } from './art.js';
-import { EdgeArtError, RoomArt } from './card-art.js';
+import { EdgeArtError, RoomArt, type ArtUploads } from './card-art.js';
 import { artUploadOptionsSchema, CARD_ART_CHECK_HEADER, EDGE_CARD_ART_LIMITS } from '../../app/shared/card-art.js';
 import { CARD_ART_CHECK } from '../../app/shared/card-art-policy.js';
 import { CARD_REQUEST_BYTES, commandSchema, fingerprint, json, LIMITS, PROTOCOL_VERSION, readBounded, readBoundedBytes, type Command, type Receipt } from './protocol.js';
 import { RoomStore } from './state-store.js';
-import { pilotLimits } from './pilot-policy.js';
+import { cardImages, pilotLimits, pilotLogins } from './pilot-policy.js';
 import { localTranscript, progressSchema } from '../../app/shared/local-speech.js';
 import { z, ZodError } from 'zod';
 import type { ControlEnv } from './control-types.js';
@@ -209,6 +209,10 @@ export class ChannelRoom extends DurableObject<Env> {
   private deck() {
     return this.game && this.cardsLoaded ? this.cards.selected(this.game.data.owner, this.game.data.settings.difficulty) : undefined;
   }
+  /** Whether a channel may add card images until the operator decides about it. */
+  private imagesUndecided(login: unknown): ArtUploads {
+    return cardImages(this.env) === 'all' || (typeof login === 'string' && pilotLogins(this.env).includes(login)) ? 'allowed' : 'refused';
+  }
   /** Studio's card library. Only the gateway reaches it, after Control checked the session and, for changes, the CSRF token. */
   private async cardRoute(request: Request, path: string): Promise<Response> {
     const channelId = request.headers.get('x-edge-channel-id') ?? '';
@@ -216,7 +220,8 @@ export class ChannelRoom extends DurableObject<Env> {
     if (!this.cardsLoaded) return json({error:'Your card library is unavailable right now. Rounds use the built-in deck.'},503);
     await this.reconcile();
     const difficulty = this.game?.data.settings.difficulty ?? defaults.difficulty;
-    const view = (extra: Record<string, unknown> = {}) => json({ ...this.cards.view(channelId, difficulty), ...extra });
+    const imagesOff = this.art.uploads(this.imagesUndecided(request.headers.get('x-edge-channel-login'))) === 'refused';
+    const view = (extra: Record<string, unknown> = {}) => json({ ...this.cards.view(channelId, difficulty), ...(imagesOff ? { imagesOff } : {}), ...extra });
     try {
       if (path === '/internal/cards' && request.method === 'GET') return view();
       if (request.method !== 'POST') return json({error:'Not found.'},404);
@@ -268,7 +273,8 @@ export class ChannelRoom extends DurableObject<Env> {
         const next = structuredClone(this.pilotState);
         if (!this.takeRate(next, `art:${channelId}`, 12)) return json({code:'art_busy',error:'Take a moment before adding another image.'},429);
         this.ctx.storage.transactionSync(() => this.writePilot(next)); this.pilotState = next;
-        const art = await this.art.add(channelId, await readBoundedBytes(request, EDGE_CARD_ART_LIMITS.outputBytes), options, Date.now());
+        const art = await this.art.add(channelId, await readBoundedBytes(request, EDGE_CARD_ART_LIMITS.outputBytes), options, Date.now(),
+          this.imagesUndecided(request.headers.get('x-edge-channel-login')));
         return json({ art, limits: EDGE_CARD_ART_LIMITS }, 201);
       }
       const file = /^\/internal\/card-art\/([0-9a-f-]{36})(\.png)?$/.exec(path);
@@ -870,7 +876,7 @@ export class ChannelRoom extends DurableObject<Env> {
       const sockets=this.openSockets().map(ws=>this.attachment(ws)?.identity.role);
       return json({available:true,phase:this.game?.phase??'idle',viewerSockets:sockets.filter(r=>r==='viewer').length,
         studioSockets:sockets.filter(r=>r==='studio').length,overlaySockets:sockets.filter(r=>r==='overlay').length,
-        participants:this.game?.round?.participants.size??0,cardArt:this.art.status()});
+        participants:this.game?.round?.participants.size??0,cardArt:this.art.status(this.imagesUndecided(input.login))});
     }
     if(typeof input.enabled!=='boolean' || !Number.isSafeInteger(input.revision) || Number(input.revision)<1) return json({error:'Invalid operator state.'},400);
     const revision=Number(input.revision);

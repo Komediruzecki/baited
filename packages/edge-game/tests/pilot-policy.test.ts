@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { admissionMode, pilotLimits, pilotLogins } from '../src/pilot-policy.js';
+import { admissionMode, cardImages, pilotLimits, pilotLogins } from '../src/pilot-policy.js';
 
 const logins = (count: number) => Array.from({ length: count }, (_, i) => `reserved_${i}`).join(',');
 
 test('settings default to the invited pilot with no extra limits', () => {
   assert.equal(admissionMode({}), 'allowlist');
   assert.equal(admissionMode({ EDGE_ADMISSION: '' }), 'allowlist');
+  assert.equal(cardImages({}), 'all');
   assert.equal(pilotLimits({}).channels, 3);
   assert.equal(pilotLimits({}).liveChannels, 3);
   assert.equal(pilotLimits({ EDGE_MAX_CHANNELS: '7' }).liveChannels, 7);
@@ -17,6 +18,7 @@ test('settings default to the invited pilot with no extra limits', () => {
 
 test('invalid admission settings fail closed', () => {
   assert.throws(() => admissionMode({ EDGE_ADMISSION: 'public' }), /Invalid pilot admission/);
+  assert.throws(() => cardImages({ EDGE_CARD_IMAGES: 'none' }), /Invalid pilot card images/);
   for (const value of ['0', '51', '2.5', '-1', 'all']) assert.throws(() => pilotLimits({ EDGE_MAX_LIVE_CHANNELS: value }), /Invalid pilot limit/, value);
   for (const value of ['1.5', '-1', '100001', 'none']) assert.throws(() => pilotLimits({ EDGE_MONTHLY_STREAM_HOURS: value }), /Invalid pilot limit/, value);
   assert.equal(pilotLimits({ EDGE_MAX_VIEWER_SOCKETS: '500' }).viewerSockets, 500);

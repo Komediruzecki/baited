@@ -8,6 +8,8 @@ export interface PilotEnv {
   EDGE_CHANNEL_LOGIN_ALLOWLIST?: string;
   /** `allowlist` (default) admits only listed logins; `open` admits any channel and keeps the list as reserved places. */
   EDGE_ADMISSION?: string;
+  /** Who adds card images of their own: `all` (default), or `listed` for the listed channels and those the operator allows. */
+  EDGE_CARD_IMAGES?: string;
   /** Channels with Twitch chat connected at the same time. Defaults to the channel limit. */
   EDGE_MAX_LIVE_CHANNELS?: string;
   /** Connected hours per calendar month (UTC) before new games wait for the next month. 0 is no limit. */
@@ -24,6 +26,11 @@ export type AdmissionMode = 'allowlist' | 'open';
 export function admissionMode(env: PilotEnv): AdmissionMode {
   const value = env.EDGE_ADMISSION || 'allowlist';
   if (value !== 'allowlist' && value !== 'open') throw new Error('Invalid pilot admission.');
+  return value;
+}
+export function cardImages(env: PilotEnv): 'all' | 'listed' {
+  const value = env.EDGE_CARD_IMAGES || 'all';
+  if (value !== 'all' && value !== 'listed') throw new Error('Invalid pilot card images.');
   return value;
 }
 export function pilotLimits(env: PilotEnv) {
