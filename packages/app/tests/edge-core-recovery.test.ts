@@ -130,6 +130,33 @@ test('moderation after an awarded wake removes only the selected hint award', ()
   f.recover(); assert.equal(f.game.awardBoard!.candidates.length, 1);
 });
 
+test('forgetting a player removes their name, score, clues, vote and awards, and nobody else\'s', () => {
+  const f = fixture({ skipVotes: 5 });
+  let messages = 0;
+  const say = (name: string, text = 'a subtle clue') => f.game.chat(`message-${++messages}`, `id-${name}`, name, text, f.clock());
+  const pick = (name: string) => { const board = f.game.awardBoard!; f.game.award(board.roundId, board.candidates.find((hint) => hint.name === name)!.id); };
+  // Two rounds with an award for Ana, the second still open for review, and a third one running.
+  for (const round of ['first', 'second']) {
+    f.game.begin(); say('Ana'); say('Ben');
+    f.game.transcript(f.transcript(round)); pick('Ana');
+    f.add(10_000); f.game.advanceTo(f.clock());
+  }
+  f.game.begin(); say('Ana'); say('Ben'); say('Ana', '!skip');
+  const score = f.game.score, ben = { ...f.game.data.leaders['id-Ben'] };
+  assert.deepEqual(f.game.data.history.map((entry) => entry.award?.name), ['Ana', 'Ana']);
+  assert.equal(f.game.forgetPlayer('nobody'), false);
+  assert.equal(f.game.forgetPlayer('ana'), true, 'the case of a Twitch name does not matter');
+  f.recover();
+  assert.doesNotMatch(JSON.stringify(f.json()), /Ana/, 'neither the name nor the id is left');
+  assert.deepEqual(f.game.data.history.map((entry) => entry.award), [undefined, undefined]);
+  assert.deepEqual(Object.entries(f.game.data.leaders), [['id-Ben', ben]]);
+  assert.deepEqual(f.game.score, score);
+  assert.equal(f.game.round!.hints.length, 1); assert.equal(f.game.round!.votes.size, 0);
+  assert.equal(f.game.forgetPlayer('Ana'), false);
+  f.add(5000); say('Ana'); f.game.transcript(f.transcript('third'));
+  assert.deepEqual(f.game.data.leaders['id-Ana'], { name: 'Ana', rounds: 1 }, 'playing again starts from zero');
+});
+
 test('mission completion, reversal and recovered skip votes preserve the existing rules', () => {
   const f = fixture({ mission: 'three', missionDuration: 60 });
   f.game.begin();

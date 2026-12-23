@@ -446,7 +446,9 @@ test('replayed connection status cannot overwrite newer chat state or stop its m
       assert.equal(unchanged.lease!.id,first.lease!.id);
     }
     assert.equal(await stub.connectionFixture('disconnected',4),200);
-    const disconnected=await stub.inspectFixture();
+    // The announcement about the pause leaves the outbox in the background, which writes too. Let it go first.
+    let disconnected=await stub.inspectFixture();
+    while(disconnected.outbox) disconnected=await stub.inspectFixture();
     assert.equal(disconnected.chatConnected,false);
     assert.equal(disconnected.lease,null);
     assert.equal(disconnected.phase,'paused');
@@ -641,6 +643,26 @@ test('the room can say when its last round started', {timeout:15_000}, async () 
     const ws=await start(mf); assert.equal(await lastRound(),at);
     const live=await state(mf),round=live.room.round!; await send(mf,{type:'pause',roundId:round.id,epoch:round.epoch},live.revision); await stub.freezeAtFixture(at+600_000);
     assert.equal(await lastRound(),at,'a paused round is not a new one'); ws.close(1000);
+  } finally { await mf.dispose(); }
+});
+
+test('a player leaves a running round, and stays gone after a restart', {timeout:15_000}, async () => {
+  const {mf, stub} = await runtime();
+  try {
+    const at=Date.now(); await stub.freezeAtFixture(at);
+    const forget=async (body:unknown) => {
+      const response=await (stub as unknown as {fetch(url:string,init:RequestInit):Promise<Response>}).fetch('https://room.internal/internal/forget-player',{method:'POST',body:JSON.stringify(body)});
+      return [response.status,(await response.json() as {removed?:boolean}).removed];
+    };
+    assert.deepEqual(await forget({channelId:'123',player:'Ana'}),[200,false],'nobody has played here yet');
+    const ws=await start(mf);
+    for(const [id,name] of [['777','Ana'],['778','Ben']]) assert.equal((await stub.chatFixture({eventId:randomUUID(),channelId:'123',at,kind:'message',messageId:randomUUID(),userId:id,name,text:'a subtle clue'})).status,200);
+    assert.equal((await stub.inspectFixture()).participants,2);
+    assert.deepEqual(await forget({channelId:'123',player:'ANA'}),[200,true]);
+    assert.deepEqual(await forget({channelId:'123',player:'Ana'}),[200,false]);
+    for(const body of [{channelId:'123'},{channelId:'123',player:''},{channelId:'123',player:'x'.repeat(41)}]) assert.equal((await forget(body))[0],400);
+    assert.equal((await forget({channelId:'999',player:'Ben'}))[0],403,'another channel');
+    const recovered=await stub.recoverFixture(); assert.equal(recovered.participants,1); assert.equal(recovered.phase,'active'); ws.close(1000);
   } finally { await mf.dispose(); }
 });
 

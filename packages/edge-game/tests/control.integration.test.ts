@@ -187,7 +187,8 @@ export class FixtureRoom extends DurableObject {
     if(this.holdPath===url.pathname){this.holdPath='';await new Promise(resolve=>{this.releaseRoom=resolve});}
     if(url.pathname==='/internal/control' && this.failControl)return new Response(null,{status:503});
     if(url.pathname==='/internal/twitch-chat' && this.failChat)return new Response(null,{status:503});
-    if(url.pathname==='/internal/erase' && this.failErase)return new Response(null,{status:503});
+    if(['/internal/erase','/internal/forget-player'].includes(url.pathname) && this.failErase)return new Response(null,{status:503});
+    if(url.pathname==='/internal/forget-player') return Response.json({removed:body.player==='Ana'});
     if(url.pathname==='/internal/operator-status') return Response.json({ok:true,roundAt:this.roundAt});
     if(url.pathname==='/internal/voice-draft-current') return Response.json({current:this.draftCurrent});
     if(body.type==='connection' && body.connectionRevision>(await this.ctx.storage.get('connectionRevision')||0))
@@ -1279,6 +1280,26 @@ test('the operator deletes a channel on request, and a block outlives the deleti
     for (const id of ['987', '456']) assert.ok((await f.request(`/__fixture/room/${id}`).then((r) => r.json()) as any[]).some((call) => call.path === '/internal/erase'), id);
     assert.equal((await login(f, 'outsider')).callback.headers.get('x-baited-error'), 'blocked');
     assert.equal((await login(f, 'lakeeko')).callback.status, 302);
+  } finally { await f.mf.dispose(); }
+});
+test('the operator removes one player from one channel on request', async () => {
+  const f = await fixture({ EDGE_OPERATOR_KEY: OPERATOR_KEY });
+  try {
+    await login(f); await login(f, 'lakeeko');
+    const forget = async (player: unknown, channel = 'lakeeko') => {
+      const response = await f.request('/api/operator/channel', operatorChannel({ login: channel, action: 'forget-player', player, reason: 'Asked by email' }));
+      return [response.status, await response.json()];
+    };
+    assert.deepEqual(await forget(' @Ana '), [200, { login: 'lakeeko', removed: true }]);
+    assert.deepEqual(await forget('Ben'), [200, { login: 'lakeeko', removed: false }]);
+    const asked = async (id: string) => (await f.request(`/__fixture/room/${id}`).then((r) => r.json()) as any[]).filter((call) => call.path === '/internal/forget-player').map((call) => call.body);
+    assert.deepEqual(await asked('456'), [{ channelId: '456', player: 'Ana' }, { channelId: '456', player: 'Ben' }]);
+    assert.deepEqual(await asked('123'), [], 'other channels are left alone');
+    for (const player of [undefined, '', '@', 7, 'x'.repeat(41), 'A\nB']) assert.equal((await forget(player))[0], 400, String(player));
+    assert.equal((await f.request('/api/operator/channel', operatorChannel({ login: 'lakeeko', action: 'block', player: 'Ana', reason: 'x' }))).status, 400);
+    assert.equal((await forget('Ana', 'nobody_here'))[0], 404);
+    await f.request('/__fixture/room-config/456?fail=erase');
+    assert.deepEqual(await forget('Ana').then(([status, body]) => [status, (body as any).code]), [503, 'room_unavailable']);
   } finally { await f.mf.dispose(); }
 });
 test('operator channel requests are validated and need the operator key', async () => {
