@@ -1,11 +1,11 @@
 <!doctype html>
-<!-- THESIS: Explain what the test actually handles. OWN-WORLD: Existing violet, charcoal, Russo and Inter. STORY: Separate the landing from gameplay, then explain controls. FIRST VIEWPORT: Brand, policy title, date and scope. FORM: A single Read-mode column with ordinary links. -->
+<!-- THESIS: Explain what the game actually handles. OWN-WORLD: Existing violet, charcoal, Russo and Inter. STORY: Separate the website from streaming and playing, then explain controls. FIRST VIEWPORT: Brand, policy title, date and scope. FORM: A single Read-mode column with ordinary links. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#121016" />
-    <meta name="description" content="How baited handles Twitch connections, game participation and optional microphone recognition." />
+    <meta name="description" content="How Baited handles Twitch connections, chat, scores and the streamer’s optional microphone." />
     <link rel="icon" href="/assets/brand/baited-favicon.png" type="image/png" sizes="256x256" />
     <link rel="icon" href="/assets/brand/baited-favicon.svg" type="image/svg+xml" sizes="any" />
     <link rel="canonical" href="https://baited.maff.app/privacy" />
@@ -29,71 +29,101 @@
     </header>
     <main class="legal-main" id="policy">
       <h1>Privacy</h1>
-      <p class="legal-date">Updated 25 October 2026</p>
+      <p class="legal-date">Updated 23 December 2026</p>
       <p>
-        baited, also shown as BAIT, is a personal hackathon project run by the developer behind Twitch account
-        <a href="https://www.twitch.tv/komediruzecki7">komediruzecki7</a>. This notice covers the landing page and the initial local game
-        and Extension test. For privacy requests, email <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a>.
+        Baited is a word game that streamers play with their Twitch chat. This notice covers this website, Baited Studio and the Twitch
+        Extension. Baited is a personal project run by the developer behind the Twitch account
+        <a href="https://www.twitch.tv/komediruzecki7">komediruzecki7</a>. For privacy requests, email
+        <a href="mailto:hello@irchiinnuss.com">hello@irchiinnuss.com</a>.
       </p>
 
-      <h2>Visiting the landing page</h2>
+      <h2>Visiting this website</h2>
       <p>
-        The examples are scripted. Visiting this page does not connect your Twitch account or access your microphone. The page adds no
-        cookies, advertising or analytics scripts. Cloudflare hosts it and processes technical request information, such as IP addresses, to
-        deliver and protect it. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare’s privacy policy</a>.
+        The example rounds are scripted. This website doesn’t connect your Twitch account or use your microphone, and it adds no cookies,
+        advertising or analytics scripts. Cloudflare hosts it and processes technical request information, such as IP addresses, to deliver
+        and protect it. We read Cloudflare’s daily totals, such as page views, which don’t identify anyone. See
+        <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare’s privacy policy</a>.
       </p>
 
-      <h2>Connecting and playing</h2>
+      <h2>Streaming with Baited</h2>
       <p>
-        The broadcaster authorizes Twitch chat-read access. The game receives channel identity, chat messages, participant IDs and display
-        names. It uses these for hints, skip votes, participation scores and broadcaster-selected awards. The Extension also receives
-        Twitch-signed channel, role and opaque viewer identifiers to authorize its panel requests and limit abuse. It does not require
-        viewers to share their Twitch identity with the panel.
+        When you connect Twitch, Baited receives your Twitch ID, username and display name, and permission to read your channel’s chat and to
+        let Baity, the chat bot, take part in it. Your Twitch authorization is encrypted, and we keep it only while you’re signed in to
+        Studio or your chat is connected.
       </p>
       <p>
-        The local server stores channel identity, settings, up to 100 round results and up to 1,000 participant IDs, names and score totals
-        per room. Older results become aggregate totals. Leading scores and selected award names are visible to other participants and may
-        appear on stream. Stored room data has no automatic time-based expiry in this test.
-      </p>
-      <p>
-        For each round, up to 40 eligible and 20 flagged chat hints remain in server memory. The broadcaster sees them after the word is
-        revealed. They clear when the next round ends or ten minutes after their own round ends, whichever comes first. Raw hints are not
-        written to disk. Typed private guesses are checked without saving or broadcasting the guess text.
+        Our server stores your settings, card packs, overlay link, up to 100 round results and how long your chat is connected each month. We
+        can see which channels are connected, how many people are playing and how much play time each channel has used. That’s how we keep
+        Baited running and within its limits.
       </p>
 
-      <h2>Optional microphone recognition</h2>
+      <h2>Playing from chat</h2>
       <p>
-        The current test uses Moonshine in the broadcaster’s browser. Audio stays on that computer; final recognized text, word timing and
-        audio progress reach the local game server to check a catch. The game does not save audio or transcript text. Model files download
-        from download.moonshine.ai and are cached in the browser. Disabling the microphone stops capture; pausing stops recognition.
+        While a streamer’s chat is connected, Twitch sends the channel’s messages to Baited. We use your Twitch ID, display name and messages
+        to spot clues, count skip votes and keep score. Each channel’s game stores the IDs, names and scores of up to 1,000 players. Leading
+        players and award winners are shown to others in the game and may appear on stream.
       </p>
       <p>
-        Deepgram is an optional alternative in the code and is not enabled for this test. If enabled later, the consent screen will identify
-        it before audio is sent through the game server to Deepgram. Its <a href="https://deepgram.com/privacy">privacy policy</a> would
-        apply to that processing. Twitch broadcasts and OBS recordings are separate from baited’s microphone processing.
+        During a round, the game saves up to 40 clues and 20 messages that gave too much away, with the names of the people who wrote them.
+        After a catch, the streamer can read them to pick who baited them. They’re deleted ten minutes after the round stops, or sooner if
+        another round ends first. If nobody caught the streamer, they’re deleted as the round ends. A message our server can’t take right
+        away waits for up to 15 seconds. We don’t store any other chat text.
+      </p>
+      <p>
+        A guess the streamer types is checked without being saved or shown to chat. A voice guess can be announced in chat before it’s locked
+        in.
+      </p>
+      <p>
+        The Extension receives Twitch-signed channel, role and opaque viewer IDs, to authorize its requests and limit abuse. You don’t have
+        to share your Twitch identity with it.
       </p>
 
-      <h2>Storage, purposes and choices</h2>
+      <h2>The streamer’s microphone</h2>
       <p>
-        The studio uses an essential session cookie lasting up to 12 hours and a Twitch sign-in cookie lasting up to ten minutes. Stored
-        Twitch access and refresh tokens are encrypted. The game uses request information in memory for abuse limits. It adds no advertising
-        or analytics cookies and does not sell personal data.
+        Microphone access is optional. Moonshine recognizes speech in the streamer’s browser, so audio stays on that computer. The recognized
+        text, word timing and audio progress go to our server to check for a catch. We don’t save the audio or the text. The speech model
+        downloads from download.moonshine.ai and stays in the browser’s cache. Turning the microphone off stops capture; pausing the round
+        stops recognition. Speech Lab recordings stay in the browser too.
+      </p>
+      <p>Twitch broadcasts and OBS recordings are separate from Baited’s microphone processing.</p>
+
+      <h2>Card packs and images</h2>
+      <p>
+        Packs keep their words, off-limits words, spellings and images with the channel’s game, up to 200 images and 40 MB per channel.
+        Studio checks each image in the browser before it uploads and refuses sexual imagery; the check can miss things. Viewers can load an
+        image only during its round and that round’s result. To report a card or an image, email us the channel name and roughly when you saw
+        it. We remove images that break the rules, and a channel that posts them can lose image uploads and its access to Baited.
+      </p>
+
+      <h2>Cookies</h2>
+      <p>
+        Studio uses one essential session cookie for up to 12 hours, and a Twitch sign-in cookie for up to ten minutes. Your browser also
+        remembers small choices, such as whether voice guesses are on. Baited adds no advertising or analytics cookies and doesn’t sell
+        personal data.
+      </p>
+
+      <h2>Why we use it</h2>
+      <p>
+        We use account data to provide the game you asked for, the microphone with your permission, and participation and connection data for
+        our legitimate interests in running and protecting the game. We use messages sent to our contact address to answer them. Baited runs
+        on Twitch and Cloudflare. Both have their own privacy practices and may process data in other countries. See
+        <a href="https://legal.twitch.com/en/legal/privacy-notice/">Twitch’s privacy notice</a> and
+        <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare’s privacy policy</a>.
+      </p>
+
+      <h2>Keeping and deleting your data</h2>
+      <p>Settings, card packs, results and scores have no expiry date. They stay until they’re deleted.</p>
+      <p>
+        <strong>Streamers:</strong> in Studio, choose <strong>Stream setup → Delete my data</strong> to delete your settings, scores, card
+        packs, images and Twitch authorization. If we’ve switched off images or Baited for your channel, that decision stays. Cloudflare can
+        hold recovery copies for up to 30 more days. Signing out, or revoking Baited in
+        <a href="https://www.twitch.tv/settings/connections">Twitch’s connection settings</a>, stops the connection but doesn’t delete your
+        game.
       </p>
       <p>
-        We use account data to provide the requested test, optional microphone processing with permission, and participation and connection
-        data for our legitimate interests in running and protecting the game. We use messages sent to our contact address to respond to
-        requests. Twitch and Cloudflare have their own privacy practices and may process data in other countries; see their notices.
-      </p>
-      <p>
-        In the studio, choose <strong>Stream setup → Delete my data</strong> to remove the room, stored scores and Twitch authorization.
-        Disconnecting or revoking access stops the connection but does not itself erase room records in this test. You can revoke
-        authorization in <a href="https://www.twitch.tv/settings/connections">Twitch’s connection settings</a>.
-      </p>
-      <p>
-        Email us to request access, correction, deletion, restriction or portability of your information, or to object to participation-data
-        processing. Include your Twitch username and the channel involved, never passwords or keys. You can withdraw microphone permission
-        at any time and, where applicable, complain to your local data protection authority. Requests are handled by the project developer.
-        <a href="https://legal.twitch.com/en/legal/privacy-notice/">Twitch’s privacy notice</a> covers Twitch itself.
+        <strong>Everyone:</strong> email us to request access, correction, deletion, restriction or portability of your information, or to
+        object to how we use it. Include your Twitch username and the channel involved, never passwords or keys. You can withdraw microphone
+        permission at any time and, where applicable, complain to your local data protection authority.
       </p>
     </main>
     <footer class="legal-footer">
