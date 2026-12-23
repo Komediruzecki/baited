@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { unstable_getMiniflareWorkerOptions } from 'wrangler';
 
 // Exercise the production gateway with local, deterministic binding failures.
 // No Twitch or Cloudflare account is contacted and no Durable Object is created remotely.
@@ -60,6 +65,7 @@ test('pilot gateway brands navigation errors, preserves API JSON, and safely rec
     for (const path of ['/mistyped', '/studio/mistyped']) {
       const missing = await get(path);
       assert.equal(missing.status, 404);
+      assert.equal(missing.headers.get('cache-control'), 'no-store, no-transform', 'Cloudflare adds its analytics script to a page without no-transform');
       assert.match(await missing.text(), /That link was a decoy/);
     }
     const unavailable = await get('/studio', { 'x-fixture-outage': '1' });
@@ -84,4 +90,49 @@ test('pilot gateway brands navigation errors, preserves API JSON, and safely rec
     assert.equal(missingApi.status, 404);
     assert.deepEqual(await missingApi.json(), { error: 'Not found.' });
   } finally { await runtime.dispose(); }
+});
+
+// The pilot's own asset settings, as wrangler reads them, with a stand-in for the built files.
+const addressSource = `
+import gateway from './src/index.ts';
+const open = { limit: async () => ({ success: true }) };
+export default { async fetch(request, env) {
+  const response = await gateway.fetch(request, { ...env, EDGE_PILOT_ENABLED: 'true', EDGE_ALLOWED_HOSTS: new URL(request.url).host,
+    EDGE_CHANNEL_LOGIN_ALLOWLIST: 'fixture_channel', PILOT_INGRESS_LIMITER: open, PILOT_OAUTH_LIMITER: open });
+  const headers = new Headers(response.headers); headers.set('x-fixture-gateway', '1');
+  return new Response(response.body, { status: response.status, headers });
+} };
+`;
+
+test('an address that does not exist gets the page of the gateway, and files still skip the gateway', { timeout: 20_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'baited-assets-'));
+  const { workerOptions } = unstable_getMiniflareWorkerOptions(fileURLToPath(new URL('../wrangler.pilot.jsonc', import.meta.url)));
+  const result = await build({ stdin: { contents: addressSource, resolveDir: new URL('..', import.meta.url).pathname, sourcefile: 'unknown-address-fixture.ts', loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022', external: ['cloudflare:workers'], logLevel: 'silent' });
+  await writeFile(join(directory, 'index.html'), '<h1>Studio fixture</h1>');
+  await writeFile(join(directory, 'error-page.css'), 'body { margin: 0 }');
+  await writeFile(join(directory, '404.html'), '<h1>A plain file, without a content policy</h1>');
+  const runtime = new Miniflare(convertV4MiniflareOptions({ name: 'unknown-address-fixture', modules: true, script: result.outputFiles[0]!.text,
+    host: '127.0.0.1', port: 0, compatibilityDate: '2026-09-07', cf: false, cacheAPI: false, assets: { ...workerOptions.assets, directory },
+    telemetry: { enabled: false }, unsafeRegisterWorker: false, unsafeLocalExplorer: false, unsafeObservability: false,
+    outboundService: async () => { throw new Error('Error-page checks must not make external network requests.'); },
+  } as any));
+  try {
+    const origin = (await runtime.ready).origin;
+    const get = (path: string, accept: string) => runtime.dispatchFetch(origin + path, { headers: { accept, 'cf-connecting-ip': '127.0.0.1' } });
+    for (const path of ['/nothing-here', '/nothing/here.html']) {
+      const page = await get(path, 'text/html');
+      assert.equal(page.status, 404, path);
+      assert.match(await page.text(), /That link was a decoy/, path);
+      assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'/, path);
+      assert.equal(page.headers.get('cache-control'), 'no-store, no-transform', path);
+    }
+    // Studio reloads once when a deploy has removed a script it needs. That takes a 404, not a page.
+    const script = await get('/assets/index-gone.js', '*/*');
+    assert.equal(script.status, 404);
+    assert.doesNotMatch(script.headers.get('content-type') ?? '', /html/);
+    await script.arrayBuffer();
+    const file = await get('/error-page.css', '*/*');
+    assert.deepEqual([file.status, file.headers.get('x-fixture-gateway')], [200, null]);
+    await file.arrayBuffer();
+  } finally { await runtime.dispose(); await rm(directory, { recursive: true, force: true }); }
 });

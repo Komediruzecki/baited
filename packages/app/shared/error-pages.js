@@ -95,7 +95,8 @@ export function withErrorDocument(request, response, surface = 'app') {
   const headers = new Headers(response.headers);
   for (const name of ['content-length', 'content-encoding', 'etag', errorKindHeader]) headers.delete(name);
   headers.set('content-type', 'text/html; charset=utf-8');
-  headers.set('cache-control', 'no-store');
+  // no-transform: Cloudflare otherwise adds its analytics script to the page, which the policy below then blocks.
+  headers.set('cache-control', 'no-store, no-transform');
   headers.set('x-robots-tag', 'noindex, nofollow');
   headers.set('x-content-type-options', 'nosniff');
   headers.set('referrer-policy', 'no-referrer');
