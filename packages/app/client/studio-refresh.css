@@ -195,6 +195,7 @@
 .studio-shell .setup-step-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .studio-shell .setup-step-heading h2 { margin: 0; color: var(--b-paper); font: 600 18px/1.4 var(--b-ui); }
 .studio-shell .setup-step p { color: var(--b-muted); font: 400 13px/1.65 var(--b-ui); margin: 0 0 16px; }
+.studio-shell .setup-step p a { color: var(--b-lilac); text-decoration: underline; text-underline-offset: 3px; }
 .studio-shell .setup-step .connection-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .studio-shell .setup-step code { color: var(--b-copy); background: var(--b-face-2); font-size: 12px; }
 /* Chat commands as small arcade tags. Baited Pixel at 12px is 1.5 CSS px per font pixel: crisp on 2x screens, and the
