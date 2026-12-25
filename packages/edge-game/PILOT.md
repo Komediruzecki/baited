@@ -16,8 +16,8 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 
 | Configuration | Active value | Meaning |
 | --- | --- | --- |
-| `EDGE_ADMISSION` | `allowlist` | Who may sign in. `allowlist` admits only the logins below. `open` admits any Twitch channel and treats that list as reserved places. See [Opening to any channel](#opening-to-any-channel). |
-| `EDGE_CHANNEL_LOGIN_ALLOWLIST` | `komediruzecki7,lakeeko,yahwehwastaken` | Three invited streamer channels. OAuth must prove an allowlisted identity. A browser-supplied channel name grants nothing. |
+| `EDGE_ADMISSION` | `open` | Who may sign in. `open` admits any Twitch channel and treats the logins below as reserved places. `allowlist` admits only those logins. See [Opening to any channel](#opening-to-any-channel). |
+| `EDGE_CHANNEL_LOGIN_ALLOWLIST` | `komediruzecki7,lakeeko,yahwehwastaken` | Reserved places for three channels; in allowlist mode, the only channels admitted. OAuth must prove the identity. A browser-supplied channel name grants nothing. |
 | `EDGE_MAX_CHANNELS` | `3` | Allowlist mode: the most channels that may register, up to 10. This is stricter than allowing 10 simultaneous games from an unlimited directory. |
 | `EDGE_MAX_LIVE_CHANNELS` | `25` | Open mode: channels with chat on at the same time, up to 50. Unset is the same as `EDGE_MAX_CHANNELS`. At 25 to 30 live games Baity reaches Twitch's message limit. |
 | `EDGE_MONTHLY_STREAM_HOURS` | `290` | Open mode: connected hours per calendar month (UTC), added up across all channels. When they are used up, games wait for the next month. Unset is no limit. 290 hours of mixed play cost about $10. |
@@ -41,13 +41,13 @@ The 1,000 ms CPU allowance leaves headroom for room persistence and audience fan
 
 The active microphone has a 30-second lease renewed every 10 seconds and is bound to the exact Studio tab. A new round pauses if no audio timing arrives within five seconds, or if progress subsequently stops for 2.5 seconds. Late frames from a paused or finished round are ignored. Renewals return state in their response; there is no follow-up polling GET.
 
-The active configuration uses `EDGE_CHANNEL_LOGIN_ALLOWLIST=komediruzecki7,lakeeko,yahwehwastaken` and `EDGE_MAX_CHANNELS=3`. The owner authorized the first two channels before activation and added Paolo (`yahwehwastaken`) on 2 November 2026. More allowlisted names than the configured ceiling fails validation; it does not select the first names. Any later expansion must update both settings together and receive authorization.
+The owner authorized `komediruzecki7` and `lakeeko` before activation and added Paolo (`yahwehwastaken`) on 2 November 2026. The list may hold as many names as there are live places in open mode, and as many as `EDGE_MAX_CHANNELS` in allowlist mode. A longer list fails validation; it does not select the first names. Any change to it needs the owner's authorization.
 
-Adding another invited streamer is a small config change: add the exact login, increase `EDGE_MAX_CHANNELS` as needed, review it, and redeploy configuration. Existing cookies do not grant a removed channel continued admission. Before removing a channel, disconnect its Twitch subscriptions and end its active test; do not rely on an allowlist edit alone as cleanup.
+Adding a channel is a small config change: add the exact login (in allowlist mode, raise `EDGE_MAX_CHANNELS` with it), review it, and redeploy configuration. In allowlist mode, existing cookies do not grant a removed channel continued admission. Before removing a channel, disconnect its Twitch subscriptions and end its active test; do not rely on an allowlist edit alone as cleanup.
 
 ### Opening to any channel
 
-Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it needs the owner's decision. The owner agreed its limits on 23 December 2026: 25 live channels, 290 hours a month, 500 viewers a channel, and words only for new channels.
+The settings in this repository open the pilot. The deploy that carries them is the opening, and it needs the owner's decision; [`ACTIVE-PILOT.md`](./ACTIVE-PILOT.md) records what runs. The owner agreed the limits on 23 December 2026: 25 live channels, 290 hours a month, 500 viewers a channel, and words only for new channels.
 
 - **Places.** A channel takes a live place when it turns chat on, and gives it back when it turns chat off, when Studio has been closed for `EDGE_STUDIO_IDLE_MINUTES`, or after an hour without a round. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
 - **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used, and keep chat on without playing. A channel waiting for Twitch's reviewer belongs on it. The list may hold as many logins as there are live places.
@@ -59,6 +59,8 @@ Not active. The code is in place behind `EDGE_ADMISSION=open`, and switching it 
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
 - **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
+- **The website.** Its home page and setup guide say that any channel can sign in, and go live with their own release on the same day, after the deploy.
+- **Closing it again.** [Stop the pilot](./OPERATOR-CONTROL.md#stop-and-enable-behavior), wait until no subscription removal is pending, deploy with `EDGE_ADMISSION=allowlist`, then enable it. The stop ends every session and removes every chat subscription, so a channel off the list is left with neither. Its packs and scores stay stored.
 
 These limits bound admitted work, not the number of requests strangers can send to a public hostname. The gateway rate limiter is an additional abuse guard, not a guaranteed invoice ceiling. Twitch video viewers and Baited participants are different populations.
 

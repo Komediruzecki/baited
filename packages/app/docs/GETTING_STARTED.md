@@ -79,9 +79,9 @@ A second device cannot use the streamer's localhost URL. Remote play requires a 
 
 ## Use the hosted pilot
 
-[Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) serves two invited streamer channels. The project owner has tested live play on desktop and iOS. Each channel permits 100 distinct participants per round and 100 concurrent viewer connections.
+[Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) is open to any Twitch channel. The project owner has tested live play on desktop and iOS. Each channel permits 100 distinct participants per round and 500 concurrent viewer connections; [the pilot guide](../../edge-game/PILOT.md) lists every limit.
 
-The pilot is not open registration. A new streamer needs the project team's access arrangements. The Extension is still in **Hosted Test**, with Twitch tester permissions and installation/activation required; it is not a public Extension-directory release. The local demo and Extension workbench above remain available without those permissions.
+Signing in doesn't show chat the card. The Extension is still in **Hosted Test**, with Twitch tester permissions and installation/activation required; it is not a public Extension-directory release. The local demo and Extension workbench above remain available without those permissions.
 
 ## Development
 

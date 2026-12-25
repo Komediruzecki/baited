@@ -1,5 +1,5 @@
-// Owner-authorized pilot. EDGE_ADMISSION decides who may sign in: the listed channels, or any Twitch channel.
-// The limits below are the ones the owner agreed for opening it (December 2026).
+// Owner-authorized pilot. EDGE_ADMISSION decides who may sign in: any Twitch channel (open), or only the listed
+// ones (allowlist). Open mode rests on the limits below, which the owner agreed in December 2026.
 // Keep synthetic auth, workers.dev and preview URLs disabled.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -34,7 +34,7 @@
     "EDGE_PUBLIC_ORIGIN": "https://pilot-baited.maff.app",
     "EDGE_ALLOWED_HOSTS": "pilot-baited.maff.app",
     "EDGE_ALLOWED_ORIGINS": "https://pilot-baited.maff.app,https://54ysfu9jbragbdbvown2n8zrrli0g0.ext-twitch.tv",
-    "EDGE_ADMISSION": "allowlist",
+    "EDGE_ADMISSION": "open",
     "EDGE_CHANNEL_LOGIN_ALLOWLIST": "komediruzecki7,lakeeko,yahwehwastaken",
     "EDGE_MAX_CHANNELS": "3",
     "EDGE_MAX_LIVE_CHANNELS": "25",
