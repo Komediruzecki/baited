@@ -60,7 +60,7 @@ The legacy Deepgram adapter remains an explicit Node-server choice with `SPEECH_
 
 ## Real Twitch and hosted play
 
-The [Cloudflare pilot](https://pilot-baited.maff.app/studio) has been tested live by the project owner on desktop and iOS. Any Twitch channel can sign in, and up to 25 can have chat on at the same time, with 100 distinct participants per round and 500 concurrent viewer connections per channel. The native Extension remains in Hosted Test: the channel and its viewers need Twitch tester access, and the streamer installs and activates it.
+The [Cloudflare pilot](https://pilot-baited.maff.app/studio) has been tested live by the project owner on desktop and iOS. Any Twitch channel can sign in, and there are 25 live places for channels with chat on, with 100 distinct participants per round and 500 concurrent viewer connections per channel. The native Extension remains in Hosted Test: the channel and its viewers need Twitch tester access, and the streamer installs and activates it.
 
 For a local real-channel rehearsal, follow [Get Baited running](docs/GETTING_STARTED.md). Twitch OAuth credentials and a stable encryption key are required; Moonshine still needs no speech API key. Store secret values in Proton Pass and inject them with the reference-only template. Never commit resolved credentials or local game data.
 

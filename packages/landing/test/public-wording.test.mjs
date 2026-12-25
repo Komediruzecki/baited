@@ -30,6 +30,7 @@ test('the home page and the setup guide welcome every channel, and say who sees 
     assert.match(words, /Any Twitch channel can sign in/, route)
     // Signing in isn't enough for chat to see the card until Twitch lists the Extension.
     assert.match(words, /isn’t in Twitch’s (?:Extension )?directory yet/, route)
+    assert.match(words, /only test accounts see the card|every viewer who should see the card need testing access/, route)
   }
 })
 

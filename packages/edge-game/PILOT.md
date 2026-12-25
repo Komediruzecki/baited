@@ -1,10 +1,10 @@
 # Baited: first Cloudflare pilot
 
-Prepared on 29 October 2026 and activated under the owner’s authorization on 30 October. **The owner reopened the pilot for checks on 31 October at 04:13 Zagreb.** The operator switch is enabled at revision 3. Both rooms were idle with zero sockets, sessions, connected chats, queued announcements or pending subscription removals at that checkpoint; sign in and reconnect chat/microphone to play. The PC server and tunnel remain stopped. The approved streamer channels remain `komediruzecki7` and `lakeeko`. See [the verified deployment receipt](./ACTIVE-PILOT.md) and [operator control](./OPERATOR-CONTROL.md).
+Prepared on 29 October 2026 and activated under the owner’s authorization on 30 October. [The deployment receipt](./ACTIVE-PILOT.md) says what runs now, and [operator control](./OPERATOR-CONTROL.md) how to stop it. The PC server and tunnel stay stopped.
 
 ## The smallest useful test
 
-The owner has enabled the current test. Start with one of the two invited streamers: sign into Studio, connect chat, enable local Moonshine and start a round. A different Twitch account sees the secret card in the native Extension and sends clues through normal Twitch chat. Studio shows those clues and the detected catch for a 15-second review window before automatic confirmation. OBS shows the public result. Run this acceptance sequence before expanding the pilot further.
+Start with one of the listed streamers: sign into Studio, connect chat, enable local Moonshine and start a round. A different Twitch account sees the secret card in the native Extension and sends clues through normal Twitch chat. Studio shows those clues and the detected catch for a 15-second review window before automatic confirmation. OBS shows the public result. Run this acceptance sequence before expanding the pilot further.
 
 The built-in deck plays by default. Since 2 November 2026 the owner has put Card Maker word packs in scope: a signed-in streamer can save up to 10 packs and 100 cards and deal a pack to the next round. Studio checks card images in the streamer's browser, and the channel's room stores them. Server-side scanning, R2, D1 and Containers stay out of scope. Assets are static; the room, its card packs and the control state live in SQLite Durable Objects.
 
@@ -18,10 +18,10 @@ See [`wrangler.pilot.jsonc`](./wrangler.pilot.jsonc). Admission settings fail cl
 | --- | --- | --- |
 | `EDGE_ADMISSION` | `open` | Who may sign in. `open` admits any Twitch channel and treats the logins below as reserved places. `allowlist` admits only those logins. See [Opening to any channel](#opening-to-any-channel). |
 | `EDGE_CHANNEL_LOGIN_ALLOWLIST` | `komediruzecki7,lakeeko,yahwehwastaken` | Reserved places for three channels; in allowlist mode, the only channels admitted. OAuth must prove the identity. A browser-supplied channel name grants nothing. |
-| `EDGE_MAX_CHANNELS` | `3` | Allowlist mode: the most channels that may register, up to 10. This is stricter than allowing 10 simultaneous games from an unlimited directory. |
-| `EDGE_MAX_LIVE_CHANNELS` | `25` | Open mode: channels with chat on at the same time, up to 50. Unset is the same as `EDGE_MAX_CHANNELS`. At 25 to 30 live games Baity reaches Twitch's message limit. |
+| `EDGE_MAX_CHANNELS` | `3` | Allowlist mode: the most channels that may register, up to 10. Open mode uses it only when `EDGE_MAX_LIVE_CHANNELS` is unset, but it has to cover the list above in both modes, or the pilot can't be closed again. |
+| `EDGE_MAX_LIVE_CHANNELS` | `25` | Open mode: live places for channels with chat on, up to 50. Listed channels connect even when they are taken. Unset is the same as `EDGE_MAX_CHANNELS`. At 25 to 30 live games Baity reaches Twitch's message limit. |
 | `EDGE_MONTHLY_STREAM_HOURS` | `290` | Open mode: connected hours per calendar month (UTC), added up across all channels. When they are used up, games wait for the next month. Unset is no limit. 290 hours of mixed play cost about $10. |
-| `EDGE_CHANNEL_MONTHLY_HOURS` | `40` | Open mode: how many of those hours one channel can use, so a few channels can't use them up for everyone. Unset is no limit. |
+| `EDGE_CHANNEL_MONTHLY_HOURS` | `40` | Open mode: how many of those hours one channel can use, so a few channels can't use them up for everyone. Listed channels aren't held to it, and a channel that deletes its data starts again at zero; the hours of both still count above. Unset is no limit. |
 | `EDGE_CARD_IMAGES` | `listed` | Who may add card images of their own. `listed` is the channels on the list plus those the operator allows; everyone else plays with words. `all` (the default) is every channel. |
 | `EDGE_MAX_PARTICIPANTS` | `100` | Distinct chat identities admitted to each round. A 101st identity remains in normal Twitch chat but is ignored by the game. Pilot implementation will not accept a value above 100. |
 | `EDGE_MAX_VIEWER_SOCKETS` | `500` | Concurrent viewer connections per channel; separate from participants. 500 is also the most the code accepts, because that is what was measured. |
@@ -41,26 +41,26 @@ The 1,000 ms CPU allowance leaves headroom for room persistence and audience fan
 
 The active microphone has a 30-second lease renewed every 10 seconds and is bound to the exact Studio tab. A new round pauses if no audio timing arrives within five seconds, or if progress subsequently stops for 2.5 seconds. Late frames from a paused or finished round are ignored. Renewals return state in their response; there is no follow-up polling GET.
 
-The owner authorized `komediruzecki7` and `lakeeko` before activation and added Paolo (`yahwehwastaken`) on 2 November 2026. The list may hold as many names as there are live places in open mode, and as many as `EDGE_MAX_CHANNELS` in allowlist mode. A longer list fails validation; it does not select the first names. Any change to it needs the owner's authorization.
+The owner authorized `komediruzecki7` and `lakeeko` before activation and added Paolo (`yahwehwastaken`) on 2 November 2026. Any change to the list needs the owner's authorization.
 
-Adding a channel is a small config change: add the exact login (in allowlist mode, raise `EDGE_MAX_CHANNELS` with it), review it, and redeploy configuration. In allowlist mode, existing cookies do not grant a removed channel continued admission. Before removing a channel, disconnect its Twitch subscriptions and end its active test; do not rely on an allowlist edit alone as cleanup.
+Adding a channel is a small config change: add the exact login, raise `EDGE_MAX_CHANNELS` with it in either mode (10 at most), review it, and redeploy configuration. Open mode alone would take as many names as there are live places, but with more names than `EDGE_MAX_CHANNELS` allowlist mode answers everyone with an error, listed channels too. A list that is too long fails validation; it does not select the first names. In allowlist mode, existing cookies do not grant a removed channel continued admission. Before removing a channel, disconnect its Twitch subscriptions and end its active test; do not rely on an allowlist edit alone as cleanup.
 
 ### Opening to any channel
 
 The settings in this repository open the pilot. The deploy that carries them is the opening, and it needs the owner's decision; [`ACTIVE-PILOT.md`](./ACTIVE-PILOT.md) records what runs. The owner agreed the limits on 23 December 2026: 25 live channels, 290 hours a month, 500 viewers a channel, and words only for new channels.
 
-- **Places.** A channel takes a live place when it turns chat on, and gives it back when it turns chat off, when Studio has been closed for `EDGE_STUDIO_IDLE_MINUTES`, or after an hour without a round. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
-- **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used, and keep chat on without playing. A channel waiting for Twitch's reviewer belongs on it. The list may hold as many logins as there are live places.
+- **Places.** A channel takes a live place when it turns chat on, and its first sign-in does that by itself. It gives the place back when it turns chat off, when Studio has been closed for `EDGE_STUDIO_IDLE_MINUTES`, or after an hour without a round. When every place is taken, sign-in, Studio and Cards still work; chat waits and Studio says why. Reconnecting takes the next free place without a new sign-in.
+- **Reserved places.** Logins on `EDGE_CHANNEL_LOGIN_ALLOWLIST` connect even when every place is taken or the month's hours are used, and keep chat on without playing. A channel waiting for Twitch's reviewer belongs on it. Their time still counts toward everyone's hours. Keep the list within `EDGE_MAX_CHANNELS`.
 - **Hours.** Control adds up connected time, for each channel and across all of them. When a channel's own hours or everyone's are used up, chat connects again in the next month.
 - **Hourly check.** Every hour Control looks at each connected channel and turns chat off if hours are used up or no round started for an hour. A running game can therefore go on for up to an hour past the limit, and an open Studio tab stops counting after at most two. Studio says why, and after an unused hour "Reconnect chat" is enough. A room that doesn't answer keeps its chat until the next check.
 - **Sign-ins.** An account holds five Studio sessions; a sixth ends its oldest. At most 1,000 sessions and 1,000 registered channels exist at once. A full registry makes room by forgetting the channel unused for longest, after at least 90 days: its packs and scores stay, and it gets a new OBS link when it returns.
 - **Card images.** With `EDGE_CARD_IMAGES=listed`, a channel outside the list plays with words only, and Studio says so where the image tools would be. [The operator can allow its images](./OPERATOR-CONTROL.md#card-images).
-- **Wording.** The sign-in page says "Open to invited Twitch channels for now" only while admission is `allowlist`, and only then can someone meet the invite page. Every other text is true either way.
+- **Wording.** The sign-in page says "Open to invited Twitch channels for now" only while admission is `allowlist`, and only then can someone meet the invite page. Until Twitch lists the Extension, Studio, the website's home page and its setup guide also say that seeing the card takes test access. Those sentences go in one change on the day Twitch lists it. Every other text is true either way.
 - **Refusals.** Not invited, blocked, full and a sign-in cancelled on Twitch each show their own page.
 - **Channels without Studio.** The gateway answers their Extension panels itself, and a round-image link for them is a 404. Neither creates a room. A panel that was open before the streamer's first sign-in joins on its own: the gateway looks again after one minute, then half as often each time, down to every 15 minutes.
 - **Blocking.** See [`OPERATOR-CONTROL.md`](./OPERATOR-CONTROL.md#blocking-a-channel).
 - **The website.** Its home page and setup guide say that any channel can sign in, and go live with their own release on the same day, after the deploy.
-- **Closing it again.** [Stop the pilot](./OPERATOR-CONTROL.md#stop-and-enable-behavior), wait until no subscription removal is pending, deploy with `EDGE_ADMISSION=allowlist`, then enable it. The stop ends every session and removes every chat subscription, so a channel off the list is left with neither. Its packs and scores stay stored.
+- **Closing it again.** [Stop the pilot](./OPERATOR-CONTROL.md#stop-and-enable-behavior), wait until no subscription removal is pending, deploy with `EDGE_ADMISSION=allowlist`, then enable it. The stop ends every session and removes every chat subscription, so a channel off the list is left with neither. Its packs and scores stay stored. Take the website's wording back in the same change and release it too; `tests/pilot-policy.test.ts` here and the website's `test/public-wording.test.mjs` expect an open pilot until then.
 
 These limits bound admitted work, not the number of requests strangers can send to a public hostname. The gateway rate limiter is an additional abuse guard, not a guaranteed invoice ceiling. Twitch video viewers and Baited participants are different populations.
 
@@ -119,7 +119,7 @@ No submission for Twitch review, production tag or public launch is part of this
 
 | Check | Pass condition |
 | --- | --- |
-| OAuth | Correct account signs in; non-allowlisted channel is denied; wrong/replayed OAuth state fails. |
+| OAuth | Correct account signs in; a channel off the list is admitted in open mode and denied in allowlist mode; wrong/replayed OAuth state fails. |
 | Secret separation | Viewer sees word and clues; broadcaster Extension, Studio and OBS do not see them during the round. |
 | Real clues | A second account’s Twitch chat clue arrives once in Studio. Deleting a clue or timing out its author removes the hint. |
 | Real Moonshine | Recognition runs in the browser; spoken target produces a 15-second catch review. Speak across the buzzer, try a sentence longer than ten seconds, then keep Studio hidden for six minutes while playing. |

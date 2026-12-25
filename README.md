@@ -46,7 +46,7 @@ Whisper is limited to Speech Lab. It does not replace Moonshine in Studio or act
 
 ## Hosted pilot and Twitch access
 
-The [Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) runs on a Worker gateway and SQLite Durable Objects. Any Twitch channel can sign in, up to 25 channels can have chat on at the same time, and up to 100 people can play in a round. [PILOT.md](packages/edge-game/PILOT.md) lists every setting and limit. The project owner has tested live play on desktop and iOS.
+The [Cloudflare pilot Studio](https://pilot-baited.maff.app/studio) runs on a Worker gateway and SQLite Durable Objects. Any Twitch channel can sign in, there are 25 live places for channels with chat on, and up to 100 people can play in a round. [PILOT.md](packages/edge-game/PILOT.md) lists every setting and limit. The project owner has tested live play on desktop and iOS.
 
 The native Extension is still in **Hosted Test**: the channel and every viewer who should see the card need Twitch tester access, and the streamer has to install and activate it. Signing in to Studio doesn't give that access. Without it, use the credential-free local demo.
 

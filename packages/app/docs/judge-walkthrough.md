@@ -1,5 +1,7 @@
 # Judge walkthrough
 
+> Written for the hackathon entry of November 2026. [The pilot guide](../../edge-game/PILOT.md) describes the pilot as it is now.
+
 Baited gives Twitch viewers a secret word and asks them to make the streamer say it through ordinary conversation. This guide offers a self-run local test and explains what is needed for hosted Twitch access.
 
 ## Access and tested scope
