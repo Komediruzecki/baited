@@ -1256,7 +1256,7 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
                       </div>
                       <Link2 size={21} />
                     </div>
-                    <p>{isEdgeRuntime() ? 'Accounts with test access see the secret word in the Baited Extension.' : 'Viewers see the secret word here.'}</p>
+                    <p>{isEdgeRuntime() ? 'Viewers with test access see the secret word in the Baited Extension.' : 'Viewers see the secret word here.'}</p>
                     <div className="link-field">
                       <input aria-label={isEdgeRuntime() ? 'Twitch channel link' : 'Viewer room link'} readOnly value={studio.viewerUrl} />
                       <CopyButton value={studio.viewerUrl} />
