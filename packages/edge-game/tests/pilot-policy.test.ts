@@ -37,8 +37,19 @@ test('open mode keeps the channel list as reserved places within the live limit'
   assert.throws(() => pilotLogins({ EDGE_CHANNEL_LOGIN_ALLOWLIST: logins(4) }), /Invalid channel allowlist/);
 });
 
+const shipped = async () => JSON.parse((await readFile(new URL('../wrangler.pilot.jsonc', import.meta.url), 'utf8')).replace(/^\s*\/\/.*$/gm, '')).vars;
+
+test('the shipped pilot takes any channel, inside the limits the owner agreed', async () => {
+  const vars = await shipped();
+  assert.equal(admissionMode(vars), 'open');
+  // The monthly cost rests on these. An unset one means no limit, so none may go missing while anyone can sign in.
+  const { liveChannels, monthlyHours, channelHours, viewerSockets } = pilotLimits(vars);
+  assert.deepEqual({ liveChannels, monthlyHours, channelHours, viewerSockets, cardImages: cardImages(vars) },
+    { liveChannels: 25, monthlyHours: 290, channelHours: 40, viewerSockets: 500, cardImages: 'listed' });
+});
+
 test('the shipped pilot settings are accepted, closed and open', async () => {
-  const { vars } = JSON.parse((await readFile(new URL('../wrangler.pilot.jsonc', import.meta.url), 'utf8')).replace(/^\s*\/\/.*$/gm, ''));
+  const vars = await shipped();
   // One refused value would close the pilot on its next deploy.
   for (const EDGE_ADMISSION of ['allowlist', 'open']) assert.doesNotThrow(() => {
     const env = { ...vars, EDGE_ADMISSION }; admissionMode(env); cardImages(env); pilotLimits(env); pilotLogins(env);

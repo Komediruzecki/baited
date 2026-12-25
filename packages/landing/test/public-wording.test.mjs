@@ -20,6 +20,20 @@ test('the privacy page and the terms describe the hosted game, not the first loc
   assert.match(privacy, /Delete my data/)
 })
 
+test('the home page and the setup guide welcome every channel, and say who sees the card for now', async () => {
+  for (const route of ['index.html', 'setup/index.html']) {
+    const html = await page(route)
+    const description = html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? ''
+    const words = `${description} ${html.replace(/<(script|style|svg)\b[^]*?<\/\1>|<[^>]+>/g, ' ')}`.replace(/\s+/g, ' ')
+    assert.doesNotMatch(words, /\binvit|\bpilot\b/i, route)
+    assert.doesNotMatch(html, /mailto:[^"]*pilot/i, route)
+    assert.match(words, /Any Twitch channel can sign in/, route)
+    // Signing in isn't enough for chat to see the card until Twitch lists the Extension.
+    assert.match(words, /isn’t in Twitch’s (?:Extension )?directory yet/, route)
+    assert.match(words, /only test accounts see the card|every viewer who should see the card need testing access/, route)
+  }
+})
+
 test('the setup guide says packs work in Studio', async () => {
   const cards = (await page('setup/index.html')).match(/<section class="guide-step" id="card-maker"[^]*?<\/section>/)?.[0]
   assert.ok(cards)

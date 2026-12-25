@@ -1256,7 +1256,7 @@ function Dashboard({ session, reload }: { session: SessionInfo; reload: () => vo
                       </div>
                       <Link2 size={21} />
                     </div>
-                    <p>{isEdgeRuntime() ? 'Viewers see the secret word in the Baited Extension.' : 'Viewers see the secret word here.'}</p>
+                    <p>{isEdgeRuntime() ? 'Viewers with test access see the secret word in the Baited Extension.' : 'Viewers see the secret word here.'}</p>
                     <div className="link-field">
                       <input aria-label={isEdgeRuntime() ? 'Twitch channel link' : 'Viewer room link'} readOnly value={studio.viewerUrl} />
                       <CopyButton value={studio.viewerUrl} />
@@ -2044,7 +2044,7 @@ function Setup({
               </div>
               <p className="muted">
                 {isEdgeRuntime()
-                  ? 'Viewers open the Baited Extension on your Twitch channel to see the secret card. The broadcaster gets the hidden side.'
+                  ? <>Viewers open the Baited Extension on your Twitch channel to see the secret card. The broadcaster gets the hidden side. The Extension is still in testing on Twitch, so your channel and every viewer who should see the card need <a href="https://baited.maff.app/setup/#access" target="_blank" rel="noreferrer">test access</a>.</>
                   : 'Share this standalone viewer-room link in Twitch chat or a channel panel. Viewers keep it beside the stream to see their secret word.'}
               </p>
               <div className="link-field">

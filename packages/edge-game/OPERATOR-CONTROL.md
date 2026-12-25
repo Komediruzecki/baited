@@ -118,7 +118,7 @@ First make sure that the request comes from that Twitch account. There is no und
 4. If cleanup needs provider APIs, deploy with the master flag true while preserving the durable operator stop. This allows cleanup alarms; it does not reopen public admission. Verify `enabled:false`, `status:'stopped'`, zero pending removals, zero queued announcements and zero sessions. Public health must still report disabled/stopped.
 5. Enable only when the owner requests another test. Read a fresh revision and use the authenticated Report Viewer control.
 
-The initial flag is a seed/migration guard, not a recurring reset. Once persisted operator state exists, its revision determines the runtime state. New allowlisted channels can join after an explicit enable; subsequent Room restarts retain their saved operator marker.
+The initial flag is a seed/migration guard, not a recurring reset. Once persisted operator state exists, its revision determines the runtime state. New channels can join after an explicit enable; subsequent Room restarts retain their saved operator marker.
 
 Stopping gameplay does not delete the Worker, its stored history, account plan, or other Cloudflare resources. This status endpoint makes no zero-cost or billing claims. Keep the existing channel, participant and socket caps in the pilot configuration.
 

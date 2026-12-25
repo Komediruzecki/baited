@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Set up Baited's invited Twitch pilot: connect Studio, check your microphone, add the OBS overlay and help viewers find their secret card." />
+    <meta name="description" content="Set up Baited on your Twitch channel: connect Studio, check your microphone, add the OBS overlay and help viewers find their secret card." />
     <title>Set up your first round · Baited</title>
     <link rel="canonical" href="https://baited.maff.app/setup/" />
     <meta property="og:url" content="https://baited.maff.app/setup/" />
@@ -22,13 +22,13 @@
     </header>
     <main id="guide">
       <div class="guide-intro">
-        <p class="guide-kicker">Twitch Hosted Test · Invited accounts</p>
+        <p class="guide-kicker">Studio open · Extension in testing</p>
         <h1>Set the stage.<br /><span>Then take the bait.</span></h1>
         <p class="guide-lead">Your controls stay in Studio. Chat gets the secret card on Twitch. Here’s how to put both sides together.</p>
       </div>
       <div class="guide-layout">
         <nav class="guide-nav" aria-label="Setup steps">
-          <a href="#access"><span>01</span> Pilot access</a>
+          <a href="#access"><span>01</span> Sign in</a>
           <a href="#microphone"><span>02</span> Your microphone</a>
           <a href="#settings"><span>03</span> Game settings</a>
           <a href="#overlays"><span>04</span> Stream setup</a>
@@ -39,17 +39,17 @@
         <div class="guide-steps">
           <section class="guide-step" id="access" aria-labelledby="access-title">
             <p class="guide-step__number">01 / BEFORE YOU GO LIVE</p>
-            <h2 id="access-title">Make sure you’re invited.</h2>
-            <p>Baited is in <strong>Twitch Hosted Test</strong>, not the public Extension directory. Your streaming channel needs pilot access, and each viewer testing the secret card needs Twitch testing access. Signing into Studio does not add either account to the test.</p>
-            <p>Already invited? <a href="https://pilot-baited.maff.app/studio">Open Studio</a>, choose <strong>Connect Twitch</strong> and sign in as the channel you’ll stream from. Review Twitch’s permissions and return to Studio.</p>
-            <p class="guide-note">Need an invite? Email <a href="mailto:hello@irchiinnuss.com?subject=Baited%20pilot%20access">hello@irchiinnuss.com</a> with your Twitch username and whether you’ll stream or join chat. Please don’t send a password, API key or stream key.</p>
+            <h2 id="access-title">Sign in with your channel.</h2>
+            <p>Any Twitch channel can sign in. <a href="https://pilot-baited.maff.app/studio">Open Studio</a>, choose <strong>Connect Twitch</strong> and sign in as the channel you’ll stream from. Review Twitch’s permissions and return to Studio.</p>
+            <p>Chat sees the secret card through the Baited Extension, which isn’t in Twitch’s Extension directory yet. It’s in <strong>Twitch Hosted Test</strong>, so your channel and every viewer who should see the card need testing access. Signing in to Studio doesn’t give it.</p>
+            <p class="guide-note">Want testing access? Email <a href="mailto:hello@irchiinnuss.com?subject=Baited%20test%20access">hello@irchiinnuss.com</a> with your Twitch username and whether you’ll stream or join chat. Please don’t send a password, API key or stream key.</p>
           </section>
           <section class="guide-step" id="microphone" aria-labelledby="microphone-title">
             <p class="guide-step__number">02 / LET BAITED HEAR YOU</p>
             <h2 id="microphone-title">One mic. Your usual voice.</h2>
             <p>In Studio, choose <strong>Enable microphone</strong> and allow the browser to use your mic. Wait for the model to finish loading and check the input meter. Moonshine checks speech on your computer; it starts recognizing words when a round is active.</p>
             <p>Keep Studio open and your computer awake. Headphones stop game audio and other voices from bleeding into the mic. If the microphone stops, pause and use Studio’s recovery message to reconnect it before continuing.</p>
-            <p class="guide-note">Play this pilot in English. You can open <strong>What your mic heard</strong> to inspect completed phrases, but keep that transcript out of your stream capture.</p>
+            <p class="guide-note">Play in English for now. You can open <strong>What your mic heard</strong> to inspect completed phrases, but keep that transcript out of your stream capture.</p>
           </section>
           <section class="guide-step" id="settings" aria-labelledby="settings-title">
             <p class="guide-step__number">03 / PICK YOUR RULES</p>
@@ -67,10 +67,10 @@
             <h2 id="overlays-title">OBS shows the round.<br />Twitch holds the secret.</h2>
             <div class="guide-surfaces">
               <article><span class="guide-surface-label">Your stream recording</span><h3>OBS Browser Source</h3><p>In <strong>Stream setup</strong>, copy your OBS overlay URL. In OBS, add a <strong>Browser Source</strong>, paste it and set its size to <strong>1920 × 1080</strong>. The transparent overlay shows round information without giving away the active word.</p></article>
-              <article><span class="guide-surface-label">Each viewer’s Twitch player</span><h3>Baited Extension</h3><p>In your Twitch Creator Dashboard, open <strong>Extensions</strong>. Install the invited Baited test version and activate it as an <strong>Overlay</strong>. Viewers open Baited on your channel; your broadcaster account sees the hidden side.</p></article>
+              <article><span class="guide-surface-label">Each viewer’s Twitch player</span><h3>Baited Extension</h3><p>In your Twitch Creator Dashboard, open <strong>Extensions</strong>. Once you have testing access, install the Baited test version and activate it as an <strong>Overlay</strong>. Viewers open Baited on your channel; your broadcaster account sees the hidden side.</p></article>
             </div>
             <p class="guide-note">The viewer’s secret card is not a second OBS source. Twitch adds it on each viewer’s screen, so it does not appear in your OBS recording. If you need footage of that view, record a separate viewer’s Twitch screen.</p>
-            <details><summary>My viewer can’t see the card.</summary><p>Check that they’re signed into the invited Twitch account. On the channel, open the Extensions control and accept the test disclosure, shown as <strong>Accept test extension</strong> in our desktop and mobile tests. Reload if needed. If Baited is still absent, check the testing allowlist and the channel’s active Extension version with the pilot organizer.</p><p><a href="https://dev.twitch.tv/docs/extensions/managing/lifecycle-management#hosted-test">How Twitch Hosted Test access works</a></p></details>
+            <details><summary>My viewer can’t see the card.</summary><p>Check that they’re signed in to the Twitch account that has testing access. On the channel, open the Extensions control and accept the test disclosure, shown as <strong>Accept test extension</strong> in our desktop and mobile tests. Reload if needed. If Baited is still missing, check that the Extension is active on the channel, then email us the channel and viewer names so we can check the testing list.</p><p><a href="https://dev.twitch.tv/docs/extensions/managing/lifecycle-management#hosted-test">How Twitch Hosted Test access works</a></p></details>
           </section>
           <section class="guide-step" id="first-round" aria-labelledby="round-title">
             <p class="guide-step__number">05 / CHAT, YOU’RE UP</p>
@@ -91,7 +91,7 @@
             <h2 id="cards-title">Words with a backstory.</h2>
             <p>The Card Maker lets you write a target word and off-limits clues, then draw pixel art or add an image. Preview the card as chat will see it and build a pack around your community’s jokes.</p>
             <p class="guide-note">In Studio, open <strong>Cards</strong> and choose <strong>New pack</strong>. Six cards at the same difficulty make a pack ready for a round. New channels play with words only; email <a href="mailto:hello@irchiinnuss.com?subject=Baited%20card%20images">hello@irchiinnuss.com</a> to add your own images.</p>
-            <a class="guide-button" href="https://pilot-baited.maff.app/studio">Open pilot Studio <span aria-hidden="true">↗</span></a>
+            <a class="guide-button" href="https://pilot-baited.maff.app/studio">Open Studio <span aria-hidden="true">↗</span></a>
           </section>
         </div>
       </div>

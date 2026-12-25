@@ -2,7 +2,7 @@
 
 A Cloudflare Worker routes authenticated traffic to one SQLite Durable Object per Twitch channel. A shared Control object handles Twitch authorization, chat subscriptions and Baity’s account-wide sending budget. Studio, OBS and the native Twitch Extension use persistent WebSockets. Moonshine runs in the streamer’s browser; audio stays there.
 
-**Active pilot, verified 30 October 2026.** [Open Studio](https://pilot-baited.maff.app/studio). The Worker serves the exact pilot custom domain with two SQLite Durable Object namespaces and six secret bindings. Only `komediruzecki7` and `lakeeko` may register as streamers. Studio renders and signed-out access checks pass; the first real Twitch session and round remain to be tested. The PC server and tunnel stay stopped. Landing production is unchanged.
+[Open Studio](https://pilot-baited.maff.app/studio). The Worker serves the exact pilot custom domain with two SQLite Durable Object namespaces. Any Twitch channel can sign in. [The deployment receipt](./ACTIVE-PILOT.md) says what runs now. The PC server and tunnel stay stopped.
 
 - [Active deployment receipt and next test](./ACTIVE-PILOT.md)
 - [Historical inactive deployment receipt](./INACTIVE-DEPLOYMENT.md)
@@ -13,9 +13,9 @@ A Cloudflare Worker routes authenticated traffic to one SQLite Durable Object pe
 
 ## Pilot scope
 
-The active streamer allowlist is `komediruzecki7,lakeeko,yahwehwastaken`, with a three-channel ceiling. Paolo (`yahwehwastaken`) became a pilot streamer on 2 November 2026; on the other channels he joins as a Twitch-allowlisted viewer. Each channel admits up to 100 distinct chat participants per round and 100 concurrent viewer sockets, with separate capacity for Studio and OBS. These are different limits: a person can open more than one Extension view.
+Any Twitch channel can sign in, and there are 25 live places for channels with chat on. `komediruzecki7`, `lakeeko` and `yahwehwastaken` are listed and can always connect. Each channel admits up to 100 distinct chat participants per round and 500 concurrent viewer sockets, with separate capacity for Studio and OBS. These are different limits: a person can open more than one Extension view.
 
-The existing illustrated deck is included. Custom decks, card creation, image uploads, scanning and R2 are disabled in this pilot. The existing Node application remains available for those features; this is not a complete product migration.
+The illustrated deck is included, and a signed-in streamer can save word packs. Card images of their own are for listed channels and those the operator allows. Server-side image scanning and R2 are not part of this pilot; the Node application scans on its own server. This is not a complete product migration.
 
 | Part | Implemented boundary |
 | --- | --- |

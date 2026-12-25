@@ -1,5 +1,7 @@
 # Hackathon requirements
 
+> Written for the hackathon entry of November 2026. [The pilot guide](../../edge-game/PILOT.md) describes the pilot as it is now.
+
 Checked on **1 November 2026** against the [Codex x TwitchCon official rules](https://twitchcon-codex.devpost.com/rules) and the organizer's [30 October announcement](https://twitchcon-codex.devpost.com/updates/47341-final-weekend-make-your-project-come-alive). This checklist does not establish registration, accepted team invitations, judge access or submission status.
 
 ## Required entry
